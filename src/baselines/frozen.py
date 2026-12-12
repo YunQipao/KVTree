@@ -94,7 +94,18 @@ class PrefixCodec:
         self.method, self.basis = method, basis
         self.dtype = pairs[0][0].dtype
         self.payload, self.right = [], []
-        if method == "xkv_prefix":
+        self.recent = []
+        if method == "kivi_ref":
+            length = pairs[0][0].shape[-2]
+            k_packed = (max(0, length - 128) // group) * group
+            v_packed = max(0, length - 128)
+            for k, v in pairs:
+                k_prefix, k_recent = k.split((k_packed, length - k_packed), dim=-2)
+                v_prefix, v_recent = v.split((v_packed, length - v_packed), dim=-2)
+                self.payload.append((pack_quant(k_prefix.transpose(-1, -2), 2, group) if k_packed else None,
+                                     pack_quant(v_prefix, 2, group) if v_packed else None))
+                self.recent.append((k_recent.contiguous().clone(), v_recent.contiguous().clone()))
+        elif method == "xkv_prefix":
             # Joint temporal SVD across adjacent pairs, with per-layer right factors.
             for start in range(0, len(pairs), 2):
                 members = pairs[start:start + 2]
@@ -132,6 +143,12 @@ class PrefixCodec:
             return payload
         if self.method == "quant":
             return tuple(unpack_quant(x, self.dtype) for x in payload)
+        if self.method == "kivi_ref":
+            k, v = payload
+            k_tail, v_tail = self.recent[layer]
+            keys = torch.cat((unpack_quant(k, self.dtype).transpose(-1, -2), k_tail), dim=-2) if k is not None else k_tail
+            values = torch.cat((unpack_quant(v, self.dtype), v_tail), dim=-2) if v is not None else v_tail
+            return keys, values
         if self.method == "xkv_prefix":
             return tuple((u.float() @ v.float()).to(self.dtype).unflatten(-1, (self.heads, -1)).transpose(1, 2)
                          for u, v in zip(payload, self.right[layer]))
@@ -143,10 +160,12 @@ class PrefixCodec:
         return values
 
     def bytes(self, tail=()):
-        if self.method == "quant":
-            objects = {"packed": [[p.data for p in pair] for pair in self.payload],
-                       "scale": [[p.scale for p in pair] for pair in self.payload],
-                       "zero": [[p.zero for p in pair] for pair in self.payload]}
+        if self.method in {"quant", "kivi_ref"}:
+            fields = {"packed": "data", "scale": "scale", "zero": "zero"}
+            objects = {name: [getattr(item, attribute) for pair in self.payload for item in pair if item is not None]
+                       for name, attribute in fields.items()}
+            if self.method == "kivi_ref":
+                objects["recent_full"] = self.recent
         elif self.method == "xkv_prefix":
             objects = {"shared_temporal": self.payload, "right_factors": self.right}
         elif self.method == "adjacent":

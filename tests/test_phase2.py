@@ -29,6 +29,18 @@ class CacheTests(unittest.TestCase):
             error = (actual - x).abs().reshape_as(groups)
             self.assertTrue(torch.all(error <= q.scale * 0.501 + 0.001))
 
+    def test_kivi_reference_axes_and_recent_storage(self):
+        pair = tuple(torch.randn(1, 2, 179, 64) for _ in range(2))
+        codec = PrefixCodec([pair], "kivi_ref", group=32)
+        result = codec.decode(0)
+        self.assertEqual(result[0].shape, pair[0].shape)
+        self.assertEqual(result[1].shape, pair[1].shape)
+        torch.testing.assert_close(result[0][..., 32:, :], pair[0][..., 32:, :])
+        torch.testing.assert_close(result[1][..., 51:, :], pair[1][..., 51:, :])
+        self.assertLess(sum(codec.bytes().values()), sum(x.nbytes for x in pair))
+        self.assertEqual(codec.payload[0][0].scale.shape, (1, 2, 64, 1, 1))
+        self.assertEqual(codec.payload[0][1].scale.shape, (1, 2, 51, 2, 1))
+
     def test_projection_limit_and_adjacent_parent(self):
         pairs = [tuple(torch.randn(1, 2, 23, 16) for _ in range(2)) for _ in range(4)]
         for kind in ("independent", "adjacent", "random", "xkv_prefix"):
@@ -99,6 +111,25 @@ class QwenTests(unittest.TestCase):
             torch.testing.assert_close(candidate.logits, full.logits, atol=2e-5, rtol=2e-5)
         self.assertIsNone(replay.parent)
         self.assertEqual(replay.get_seq_length(), 36)
+
+
+    @torch.inference_mode()
+    def test_greedy_continuation(self):
+        config = Qwen2Config(vocab_size=127, hidden_size=48, intermediate_size=96, num_hidden_layers=3,
+                             num_attention_heads=4, num_key_value_heads=2)
+        config._attn_implementation = "sdpa"
+        torch.manual_seed(6202)
+        model = Qwen2ForCausalLM(config).eval()
+        start = torch.randint(0, config.vocab_size, (2, 23))
+        pre = model(start, use_cache=True)
+        cache = PrefixReplayCache(PrefixCodec(cache_pairs(pre.past_key_values), "full"))
+        actual = pre.logits[:, -1:].argmax(-1)
+        reference = start
+        for _ in range(8):
+            expected = model(reference, use_cache=False).logits[:, -1:].argmax(-1)
+            self.assertTrue(torch.equal(actual, expected))
+            reference = torch.cat((reference, expected), dim=1)
+            actual = model(actual, past_key_values=cache, use_cache=True).logits[:, -1:].argmax(-1)
 
 
 if __name__ == "__main__":

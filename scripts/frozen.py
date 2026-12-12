@@ -19,6 +19,8 @@ from src.profiling.timing import memory, timed
 def choose_strength(method, budget, t, layers, heads, dim, element_bytes, group):
     if method == "full":
         return 0
+    if method == "kivi_ref":
+        return 2
     if method == "quant":
         return max(1, min(8, math.floor(8 * (budget * element_bytes - 4 / group) + 1e-6)))
     if method == "xkv_prefix":
@@ -31,6 +33,18 @@ def choose_strength(method, budget, t, layers, heads, dim, element_bytes, group)
 
 def prefill(model, ids):
     return model(ids, use_cache=True, logits_to_keep=1)
+
+
+def continuation(model, ids, cache, attention_layer):
+    captured = []
+    hook = model.model.layers[attention_layer].self_attn.o_proj.register_forward_pre_hook(
+        lambda module, inputs: captured.append(inputs[0].detach())
+    )
+    try:
+        logits = model(ids, past_key_values=cache, use_cache=True).logits
+    finally:
+        hook.remove()
+    return logits, captured[0]
 
 
 def generate(model, tokenizer, initial, cache, tokens):
@@ -77,7 +91,8 @@ def run(args):
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
     if args.device.startswith("cuda"):
-        torch.cuda.reset_peak_memory_stats(args.device)
+        torch.cuda.init()
+        torch.cuda.reset_peak_memory_stats(torch.device(args.device))
     dtype = getattr(torch, args.dtype)
     (model, tokenizer), load_s = timed(args.device, lambda: load_model(args.model, dtype, args.device, args.backend))
     config = model.config
@@ -101,6 +116,8 @@ def run(args):
     methods = [("full", "full", 1.)]
     for target in args.budgets:
         methods.extend((f"{name}@{target:g}", name, target) for name in args.methods)
+    if args.kivi_reference:
+        methods.append(("kivi_ref", "kivi_ref", None))
     bases, strengths = {}, {}
     for label, method, budget in methods:
         strengths[label] = choose_strength(method, budget, args.context, *dims, args.group)
@@ -116,14 +133,20 @@ def run(args):
         cont, targets = ids[:, args.context:-1], ids[:, args.context + 1:]
         reference_prefix_bytes = sum(storage_bytes({"full": original}).values())
         # The stock path is also measured to expose prefix replay's concat overhead.
-        stock, stock_s = timed(args.device, lambda: model(cont, past_key_values=prefix.past_key_values, use_cache=True))
-        stock_logits = stock.logits
+        attention_layer = config.num_hidden_layers // 2
+        (stock_logits, stock_attention), stock_s = timed(
+            args.device, lambda: continuation(model, cont, prefix.past_key_values, attention_layer)
+        )
         reference = None
         for label, method, budget in methods:
             codec, encode_s = timed(args.device, lambda: PrefixCodec(original, method, strengths[label], bases[label], args.group))
             cache = PrefixReplayCache(codec)
             prefix_bytes = codec.bytes()
-            logits, continuation_s = timed(args.device, lambda: model(cont, past_key_values=cache, use_cache=True).logits)
+            (logits, attention), continuation_s = timed(
+                args.device, lambda: continuation(model, cont, cache, attention_layer)
+            )
+            attention_error = ((attention.float() - stock_attention.float()).norm() /
+                               stock_attention.float().norm().clamp_min(1e-12)).item()
             if cache.parent is not None:
                 raise RuntimeError("A reconstructed parent survived a request step")
             if method == "full":
@@ -138,7 +161,8 @@ def run(args):
                                    "actual_prefix_ratio": sum(prefix_bytes.values()) / reference_prefix_bytes,
                                    "ttft_exact_prefill_s": prefill_s, "offline_encode_s": encode_s,
                                    "teacher_forced_continuation_s": continuation_s,
-                                   "stock_continuation_s": stock_s, "cache_update_host_s": cache.reconstruct_host_s, **quality})
+                                   "stock_continuation_s": stock_s, "cache_update_host_s": cache.reconstruct_host_s,
+                                   "attention_output_relative_l2": attention_error, **quality})
         print(args.model_id, args.split, meta["id"], flush=True)
     report = {"evidence": "Independent Reimplementation / frozen prefix replay",
               "model": args.model_id, "revision": args.revision, "data_revision": args.data_revision,
@@ -147,7 +171,8 @@ def run(args):
               "context": args.context, "split": args.split, "calibration_manifest": [m for m, _ in fit],
               "evaluation_manifest": [m for m, _ in samples], "fit_count": args.fit,
               "max_position_embeddings": config.max_position_embeddings, "layer_count": config.num_hidden_layers,
-              "kv_heads": h, "head_dim": dim, "model_load_s": load_s, "calibration_s": calibration_s,
+              "kv_heads": h, "head_dim": dim, "attention_probe_layer": attention_layer,
+              "model_load_s": load_s, "calibration_s": calibration_s,
               "memory": memory(args.device), "methods": {}}
     for label, method, budget in methods:
         rows = results[label]
@@ -180,6 +205,7 @@ def main():
                    default=["independent", "adjacent", "quant", "random", "xkv_prefix"])
     p.add_argument("--budgets", type=float, nargs="+", default=[0.5, 0.33, 0.25])
     p.add_argument("--group", type=int, default=32)
+    p.add_argument("--kivi-reference", action="store_true", help="Also run asymmetric 2-bit fixed-prefix reference")
     p.add_argument("--ruler")
     p.add_argument("--ruler-samples", type=int, default=8)
     p.add_argument("--ruler-decode", type=int, default=16)

@@ -5,8 +5,24 @@
     "checkpoint_available": false
   },
   "models": {
-    "Qwen2.5-0.5B": {"id": "Qwen/Qwen2.5-0.5B", "revision": "060db6499f32faf8b98477b0a26969ef7d8b9987", "license": "Apache-2.0"},
-    "Qwen2.5-1.5B": {"id": "Qwen/Qwen2.5-1.5B", "revision": "8faed761d45a263340a0528343f099c05c9a4323", "license": "Apache-2.0"}
+    "Qwen2.5-0.5B": {
+      "id": "Qwen/Qwen2.5-0.5B",
+      "revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+      "license": "Apache-2.0",
+      "weights_sha256": "88c142557820ccad55bb59756bfcfcf891de9cc6202816bd346445188a0ed342"
+    },
+    "Qwen2.5-1.5B": {
+      "id": "Qwen/Qwen2.5-1.5B",
+      "revision": "8faed761d45a263340a0528343f099c05c9a4323",
+      "license": "Apache-2.0",
+      "weights_sha256": "a961db72e75d52b18e6b0c9d379e51a26973b233385e0e127fdda7d648aec796"
+    },
+    "Mistral-7B-Instruct-v0.3": {
+      "id": "mistralai/Mistral-7B-Instruct-v0.3",
+      "revision": "c170c708c41dac9275d15a8fff4eca08d52bab71",
+      "license": "Apache-2.0",
+      "role": "Reuse for KIVI and BellowsKV-A upstream supported-model comparability checks"
+    }
   },
   "wikitext2": {
     "id": "Salesforce/wikitext",
@@ -26,6 +42,7 @@
     "jy-yuan/KIVI": "876b4d2d08e3b1d5f70d0969c299d8c7c42ddfb6",
     "MorrisZJ/BellowsKV": "74cefc5b3e0dafc249e3f5ca7477f9726eb0c809",
     "LivingFutureLab/FusedKV": "8205410c61ed38107bf3147dc1960cd37d9b8fbf",
-    "NVIDIA/RULER": "db43f92ff634bbce1c33d1fb15858aec4bba509a"
+    "NVIDIA/RULER": "db43f92ff634bbce1c33d1fb15858aec4bba509a",
+    "Dao-AILab/fast-hadamard-transform": "e7706faf8d1c3b9f241e36860640ad1dac644ede"
   }
 }

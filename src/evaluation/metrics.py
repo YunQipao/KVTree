@@ -15,7 +15,7 @@ def logit_metrics(candidate, reference):
     return {
         "max_abs": diff.abs().max().item(),
         "relative_l2": (diff.norm() / reference.norm().clamp_min(1e-12)).item(),
-        "logits_kl": max(0., ((logp.exp() * (logp - logq)).sum(-1)).to(device="cpu", dtype=torch.float64).mean().item()),
+        "logits_kl": max(0., ((logp.exp() * (logp - logq)).sum(-1)).cpu().double().mean().item()),
         "top1_agreement": (candidate.argmax(-1) == reference.argmax(-1)).float().mean().item(),
     }
 
