@@ -20,10 +20,22 @@ def ci_delta(rows, reference):
 
 
 def collect(directory):
-    frozen, native, systems, retrieval, upstream = [], [], [], [], []
+    frozen, native, systems, retrieval, upstream, longbench = [], [], [], [], [], []
     for path in sorted(directory.glob("*.json")):
         d = json.loads(path.read_text(encoding="utf-8"))
-        if "split" in d and "methods" in d:
+        if "tasks" in d and "model" in d:
+            for task, result in d["tasks"].items():
+                for name, stats in result["summary"].items():
+                    rows = result["rows"]
+                    deltas = [r["methods"][name]["score"] - r["methods"]["full"]["score"] for r in rows]
+                    rng = random.Random(6202)
+                    trials = sorted(mean(rng.choices(deltas, k=len(deltas))) for _ in range(2000))
+                    longbench.append({"artifact": path.stem, "model": d["model"], "task": task,
+                                      "method": name, **stats, "paired_score_delta": mean(deltas),
+                                      "delta_ci_low": trials[50], "delta_ci_high": trials[1949],
+                                      "min_input_tokens": min(r["input_tokens"] for r in rows),
+                                      "max_input_tokens": max(r["input_tokens"] for r in rows)})
+        elif "split" in d and "methods" in d:
             ref = d["methods"]["full"]["rows"]
             for name, method in d["methods"].items():
                 rows = method["rows"]
@@ -73,7 +85,7 @@ def collect(directory):
                                  "ppl": stats["summary"]["ppl"], "paired_delta_nll": stats["summary"]["paired_delta_nll"],
                                  "actual_prefix_bytes": stats["rows"][0].get("actual_prefix_bytes", stats["rows"][0].get("prefix_bytes"))})
     return {"frozen_quality": frozen, "native_quality": native, "system": systems,
-            "ruler": retrieval, "upstream": upstream}
+            "ruler": retrieval, "upstream": upstream, "longbench": longbench}
 
 
 def plot(rows, path):
