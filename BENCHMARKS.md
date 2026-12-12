@@ -50,3 +50,11 @@ python -m scripts.performance --model "$MODEL_DIR" \
 ```
 
 常用接口为 `PrefixCodec.decode`、`PrefixReplayCache.update`、`cache.bytes`、`src.evaluation.metrics` 下的公共评价函数，以及 `src.profiling.timing`。可在同一文档清单下接入新的已有方法或单独环境中运行官方基线，使用相同结果字段与预算。MPS 可用时在进程环境设 `PYTORCH_ENABLE_MPS_FALLBACK=1` 并传 `--device mps`，CUDA 则传实际设备和经验证的后端。
+
+## Additional diagnostic entry points
+
+`python -m scripts.native_numeric_audit --out results/phase2/raw/native_numeric_audit.json` compares full-sequence/chunk arithmetic and same-chunk compact/materialized cache behavior for existing Level 0 GQA, CLA, and ResGQA checkpoints. It preserves the registered numeric thresholds.
+
+`scripts.frozen_tasks` evaluates untruncated LongBench v1 `trec` and `multifieldqa_en` subsets through the existing cache adapters. Supply `--model`, `--model-id`, `--revision`, `--data`, `--prompts`, `--calibration`, and `--out`. Fixed seed 6202, 16 distinct contexts per task, maximum 8192 input tokens, greedy generation up to 64 tokens, no chat wrapper for Base checkpoints. Data revision is `THUDM/LongBench@5e628be450b7e67fb7ae6e201bd6d8f7056f7672`; prompts and metric semantics follow `THUDM/LongBench@2e00731f8d0bff23dc4325161044d0ed8af94c1e`. Download source datasets separately and check their usage terms; source text is not redistributed here. These subset scores are distinct from official full-set leaderboard results.
+
+The performance loop releases its local codec reference after attaching the request cache, preventing a previous request from remaining alive during the next prefill. Keep prior benchmark files and use new output names when rerunning.

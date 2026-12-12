@@ -51,6 +51,9 @@ def run(a):
                 strength = choose_strength(method, a.budget, a.prefix, *dims, 32)
                 codec, encode_s = timed(a.device, lambda: PrefixCodec(original, method, strength))
                 cache, prefix_bytes = PrefixReplayCache(codec), codec.bytes()
+                # Only the request cache may own the codec. A loop-local reference
+                # otherwise keeps the previous request alive during the next prefill.
+                del codec
             del original, initial
             synchronize(a.device)
 
