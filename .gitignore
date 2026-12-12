@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+.DS_Store
+private/
+assets/
+datasets/
+logs/*
+checkpoints/*
+third_party/checkouts/
+/results/phase2/raw/*.pt
+*.safetensors
+*.pth
+*.bin
+*.parquet

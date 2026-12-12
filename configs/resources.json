@@ -1,0 +1,31 @@
+{
+  "kvpath": {
+    "paper": "https://arxiv.org/abs/2611.16072v1",
+    "hf_revision": "38a0ed3a0ac3b7a3f9ffdde1c9e400967a83d334",
+    "checkpoint_available": false
+  },
+  "models": {
+    "Qwen2.5-0.5B": {"id": "Qwen/Qwen2.5-0.5B", "revision": "060db6499f32faf8b98477b0a26969ef7d8b9987", "license": "Apache-2.0"},
+    "Qwen2.5-1.5B": {"id": "Qwen/Qwen2.5-1.5B", "revision": "8faed761d45a263340a0528343f099c05c9a4323", "license": "Apache-2.0"}
+  },
+  "wikitext2": {
+    "id": "Salesforce/wikitext",
+    "subset": "wikitext-2-raw-v1",
+    "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+    "license": "CC-BY-SA-3.0 / GFDL",
+    "sha256": {
+      "train": "e83889baabc497075506f91975be5fac0d45c5290b6b20582c8cd1e853d0c9f7",
+      "validation": "204929b7ff9d6184953f867dedb860e40aa69c078fc1e54b3baaa8fb28511c4c",
+      "test": "5f1bea067869d04849c0f975a2b29c4ff47d867f484f5010ea5e861eab246d91"
+    }
+  },
+  "github": {
+    "goodevening13/aquakv": "e744183f2f3a4a90381f20a6975456871fd1ae29",
+    "abdelfattah-lab/xKV": "05d91ecb0d698279aa4220fda5d7a5108036d692",
+    "AkideLiu/MiniCache": "f1baccacba6bc83dc499f5db9257576397bb4ed8",
+    "jy-yuan/KIVI": "876b4d2d08e3b1d5f70d0969c299d8c7c42ddfb6",
+    "MorrisZJ/BellowsKV": "74cefc5b3e0dafc249e3f5ca7477f9726eb0c809",
+    "LivingFutureLab/FusedKV": "8205410c61ed38107bf3147dc1960cd37d9b8fbf",
+    "NVIDIA/RULER": "db43f92ff634bbce1c33d1fb15858aec4bba509a"
+  }
+}
