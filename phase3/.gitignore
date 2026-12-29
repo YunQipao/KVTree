@@ -1,0 +1,8 @@
+/work/
+/datasets/
+**/__pycache__/
+*.pt
+*.npy
+*.jsonl
+*.parquet
+*.bin

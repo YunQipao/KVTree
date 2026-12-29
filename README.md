@@ -5,3 +5,7 @@ This repository contains Phase 2 baseline experiments for existing KV cache meth
 ## Phase 2.5 public benchmark tools
 
 Run the [precision audit and decode benchmarks](PUBLIC_BENCHMARKS.md) for GQA, CLA and residual KVPath. The standalone xKV adapters cover reference quality and upstream attention microbenchmarks. The public branch contains code and reproducibility instructions. Checkpoints, evaluation outputs and research logs stay local.
+
+## Phase 3 paired KV experiments
+
+See [Phase 3](phase3/README.md) for a reproducible eight-seed comparison of three residual chains, a balanced tree, two-head grouped-query attention, multi-query attention and a local-window cross-layer baseline. The [study plan](phase3/PLAN.md) describes the paired evaluation, uncertainty estimates and cache accounting.
