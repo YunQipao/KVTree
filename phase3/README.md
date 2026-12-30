@@ -1,5 +1,7 @@
 # Paired KV experiments
 
+[Packed projections, compact graphs and Tree K8/V4](FAST.md) · [Three-seed system comparison](results/fast/README.md)
+
 [Preallocated KV, fused attention and graph replay](GRAPH.md) · [Matched GQA-2 system results](results/graph/README.md)
 
 [BF16 inference and benchmark guide](RUNTIME.md) · [Runtime measurements and shallow-tree screen](results/runtime/README.md)
