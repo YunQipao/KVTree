@@ -3,7 +3,7 @@ from scripts.v2_trial import *
 import scripts.v2_data as data
 
 @torch.inference_mode()
-def score(m,sample,batch=8):
+def score(m,sample,batch=8,*,adaptive=False):
     xs,ys,keys,lens,hashes=sample
     ns=(ys!=-100).sum(1).cpu().numpy()
     order=np.argsort(ns,kind='stable')
@@ -15,7 +15,7 @@ def score(m,sample,batch=8):
         ii=torch.as_tensor(idx,device='cuda')
         x=xs.index_select(0,ii)[:,:length].contiguous()
         y=ys.index_select(0,ii)[:,:length].contiguous()
-        z=split_forward(m.config,m.weights,static,x)
+        z=m(x,static) if adaptive else split_forward(m.config,m.weights,static,x)
         assert z.dtype==torch.float32
         raw=F.cross_entropy(z.flatten(0,1),y.flatten(),reduction='none')
         results.append(raw.reshape_as(y).double().sum(1))

@@ -77,7 +77,7 @@ def _prompt_block(Q,K,V,DK,DV,UK,UV,LK,LV,Cos,Sin,Pos,S,Y,PK,PV,WK,WV,
 class PrefixRuntime(DeepRuntime):
     """No extra allocations. Create read-only prefix slots at the end of prefill."""
     def __init__(self,model,batch,prompt,steps):
-        if model.config.parents!=(-1,0,0,1,1,2,2,3) or prompt<128:
+        if hasattr(model.config,"vp") or model.config.parents!=(-1,0,0,1,1,2,2,3) or prompt<128:
             raise ValueError('requires balanced K8 and prompt >=128')
         super().__init__(model,batch,prompt,steps,'relay')
 

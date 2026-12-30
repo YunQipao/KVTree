@@ -24,7 +24,7 @@ def modes(arm,b,n):
     return ['relay','compact']+(['prefix'] if arm=='T82' else [])
 
 @torch.inference_mode()
-def check(arm,seed,quick=False):
+def check(arm,seed,quick=False,*,D=D,model=model,modes=modes,pack_model=pack_model):
     dest=D/'checks'
     dest.mkdir(exist_ok=True)
     path=dest/f'{arm}_{seed}.json'
@@ -78,7 +78,7 @@ def check(arm,seed,quick=False):
     if not quick:dump(path,rows)
 
 @torch.inference_mode()
-def measure():
+def measure(*,D=D,model=model,modes=modes,pack_model=pack_model,NAMES=NAMES):
     dest=D/'times'
     dest.mkdir(exist_ok=True)
     # Let any co-located training job exit before timing. The bench harness also

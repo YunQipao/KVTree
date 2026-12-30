@@ -9,12 +9,17 @@ import triton.language as tl
 from .runtime_bf16 import mm, norm, _mm, _attn
 from .graph_runtime import GraphRuntime, _read_tiles, _read_reduce, _rotate, _head, _stage
 
-def pack_model(model):
+def pack_model(model,*,split=False):
     """Build a separate inference-only weight set. Pack on the CPU before serving."""
     c=model.config
     if model.training or c.heads!=10 or c.dim!=32 or c.layers!=8 or c.ff!=1024:
         raise ValueError('expected matched eval model')
-    if not ((c.method=='tree' and c.kv_heads==5 and c.delta in (8,12) and c.value_rank in (2,4) and c.window==32) or
+    if split:
+        if (c.method!='custom' or c.kv_heads!=5 or c.window!=32 or c.delta!=8 or
+            c.parents!=(-1,0,0,1,1,2,2,3) or c.kr!=(0,)+(8,)*7 or
+            c.vp!=(-1,0,0,0,0,2,2,3) or c.vr!=(0,2,2,1,3,3,2,1)):
+            raise ValueError('expected the fixed joint experiment')
+    elif not ((c.method=='tree' and c.kv_heads==5 and c.delta in (8,12) and c.value_rank in (2,4) and c.window==32) or
             (c.method=='gqa' and c.kv_heads==2 and c.window==0)):
         raise ValueError('unsupported KV configuration')
     params={k:v.detach().to(device='cpu',dtype=torch.bfloat16) for k,v in model.weights.items()}

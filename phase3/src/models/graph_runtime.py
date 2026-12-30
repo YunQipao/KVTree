@@ -179,8 +179,18 @@ def _head(X,Cos,Sin,Y,T,N:tl.constexpr,ROT:tl.constexpr):
     tl.store(Y+(g*T+j[:,None])*32+d[None,:],z,valid[:,None])
 
 @triton.jit
+def _vpath(v,DV,UV,j,valid,g,B,N:tl.constexpr,C,
+           O1:tl.constexpr,R1:tl.constexpr,O2:tl.constexpr,R2:tl.constexpr):
+    # Offsets count rank channels before the edge. The banks carry no padding.
+    v=_add(v,DV+O1*B*N*C,UV+O1*N*32,j,valid,g,0,B,N,C,R1)
+    if R2>0:
+        v=_add(v,DV+O2*B*N*C,UV+O2*N*32,j,valid,g,0,B,N,C,R2)
+    return v
+
+@triton.jit
 def _stage(K,V,DK,DV,UK,UV,Cos,Sin,OutK,OutV,B,T,N:tl.constexpr,C,
-           A1:tl.constexpr,A2:tl.constexpr,A3:tl.constexpr,RK:tl.constexpr,RV:tl.constexpr):
+           A1:tl.constexpr,A2:tl.constexpr,A3:tl.constexpr,RK:tl.constexpr,RV:tl.constexpr,
+           O1:tl.constexpr=0,R1:tl.constexpr=0,O2:tl.constexpr=0,R2:tl.constexpr=0):
     # Reconstruct a single transient prefill layer, then share it among query tiles.
     g=tl.program_id(1)
     j=tl.program_id(0)*64+tl.arange(0,64)
@@ -189,15 +199,20 @@ def _stage(K,V,DK,DV,UK,UV,Cos,Sin,OutK,OutV,B,T,N:tl.constexpr,C,
     ix=(g*C+j[:,None])*32+d[None,:]
     k=tl.load(K+ix,valid[:,None],0.)
     v=tl.load(V+ix,valid[:,None],0.)
+    if R1>0:
+        v=_vpath(v,DV,UV,j,valid,g,B,N,C,O1,R1,O2,R2)
     if A1>=0:
         k=_add(k,DK,UK,j,valid,g,A1,B,N,C,RK)
-        v=_add(v,DV,UV,j,valid,g,A1,B,N,C,RV)
+        if R1==0:
+            v=_add(v,DV,UV,j,valid,g,A1,B,N,C,RV)
     if A2>=0:
         k=_add(k,DK,UK,j,valid,g,A2,B,N,C,RK)
-        v=_add(v,DV,UV,j,valid,g,A2,B,N,C,RV)
+        if R1==0:
+            v=_add(v,DV,UV,j,valid,g,A2,B,N,C,RV)
     if A3>=0:
         k=_add(k,DK,UK,j,valid,g,A3,B,N,C,RK)
-        v=_add(v,DV,UV,j,valid,g,A3,B,N,C,RV)
+        if R1==0:
+            v=_add(v,DV,UV,j,valid,g,A3,B,N,C,RV)
     k=_rotate(k,Cos,Sin,j,valid,64)
     out=(g*T+j[:,None])*32+d[None,:]
     tl.store(OutK+out,k,valid[:,None])
@@ -207,10 +222,15 @@ class GraphRuntime:
     """One reusable fixed-shape slot. Prefill resets history, decode consumes one token.
     The output of graph replay is borrowed until the next replay.
     """
-    def __init__(self,model,batch,prompt,steps,variant='graph'):
+    def __init__(self,model,batch,prompt,steps,variant='graph',*,split=False):
         if variant not in ('prealloc','fused','graph','parallel','hybrid'):raise ValueError(variant)
         c=model.config
-        if c.method not in ('tree','gqa') or c.layers!=8 or c.heads!=10 or c.width!=320:
+        if split and (variant!='prealloc' or c.method!='custom' or c.delta!=8 or
+                      c.kr!=(0,)+(8,)*7 or c.parents!=(-1,0,0,1,1,2,2,3) or
+                      c.vp!=(-1,0,0,0,0,2,2,3) or c.vr!=(0,2,2,1,3,3,2,1) or
+                      c.kv_heads!=5 or c.window!=32):
+            raise ValueError('requires joint relay configuration')
+        if (not split and c.method not in ('tree','gqa')) or c.layers!=8 or c.heads!=10 or c.width!=320:
             raise ValueError('expected a matched tree or GQA checkpoint')
         if min(batch,prompt,steps)<1 or prompt+steps>8192:raise ValueError('shape')
         self.b,self.t,self.cap=batch,prompt,prompt+steps
@@ -219,10 +239,10 @@ class GraphRuntime:
         helper=BF16Runtime(model,self.cap)
         self.cos,self.sin=helper.cos,helper.sin
         self.p,self.c=model.weights,c
-        self.tree=c.method=='tree'
-        if self.tree and (c.window!=32 or c.delta not in (8,12) or getattr(c,'value_rank',0) not in (2,4)):
+        self.tree=split or c.method=='tree'
+        if self.tree and not split and (c.window!=32 or c.delta not in (8,12) or getattr(c,'value_rank',0) not in (2,4)):
             raise ValueError('expected tree K8 or K12, V2 or V4, W32')
-        self.rv=c.value_rank if self.tree else 4
+        self.rv=2 if split else c.value_rank if self.tree else 4
         self.paths=[]
         for i,parent in enumerate(c.parents):
             self.paths.append(() if parent<0 else self.paths[parent]+(i-1,))
@@ -236,7 +256,22 @@ class GraphRuntime:
         self.delta=[bank(7,self.cap,r) for r in (c.delta,self.rv)] if self.tree else []
         self.local=[bank(7,32,32) for _ in range(2)] if self.tree else []
         self.kv_bytes=sum(t.numel()*t.element_size() for t in self.global_kv+self.delta+self.local)
-        self.up=[torch.stack([self.p[f'l{i}_u{s}'] for i in range(1,8)]) for s in 'kv'] if self.tree else []
+        if split:
+            # The V bank has seven times two rank channels across the whole tree.
+            self.up=[torch.stack([self.p[f'l{i}_uk'] for i in range(1,8)]),
+                     torch.cat([self.p[f'l{i}_uv'].flatten() for i in range(1,8)])]
+            self.vbanks=[]
+            self.vpaths=[(0,0,0,0)]
+            stride=batch*c.kv_heads*self.cap
+            for i in range(1,8):
+                r=c.vr[i]
+                start=sum(c.vr[:i])
+                self.vbanks.append(self.delta[1].view(-1).narrow(0,start*stride,r*stride))
+                parent=c.vp[i]
+                edge=(start,r)
+                self.vpaths.append((sum(c.vr[:parent]),c.vr[parent],*edge) if parent else (*edge,0,0))
+        else:
+            self.up=[torch.stack([self.p[f'l{i}_u{s}'] for i in range(1,8)]) for s in 'kv'] if self.tree else []
         if variant in ('graph','parallel','hybrid'):self._capture()
 
     def _fuse(self,q,k,v,local,path):

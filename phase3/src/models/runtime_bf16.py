@@ -114,7 +114,11 @@ class BF16Runtime:
         angles=np.arange(capacity)[:,None]*c.theta**(-np.arange(16,dtype=np.float64)/16)
         self.cos,self.sin=[torch.as_tensor(f(angles),dtype=torch.bfloat16,device=p['emb'].device)
                            for f in (np.cos,np.sin)]
-        self.last_use=[max([j]+[i for i,a in enumerate(c.parents) if a==j]) for j in range(c.layers)]
+        self.vparents=getattr(c,'vp',c.parents)
+        if hasattr(c,'vr') and min(c.vr[1:])<1:
+            raise ValueError('BF16 cache requires positive child ranks')
+        self.last_use=[max([j]+[i for i,(k,v) in enumerate(zip(c.parents,self.vparents))
+                               if k==j or v==j]) for j in range(c.layers)]
 
     @torch.inference_mode()
     def __call__(self,ids,cache=None,*,last=False):
@@ -166,7 +170,7 @@ class BF16Runtime:
                 if compact:
                     delta=join(cache.global_kv[i],delta)
                     cache.global_kv[i]=delta
-                base=path[parent]
+                base=path[parent][0],path[self.vparents[i]][1]
                 rep=tuple(v[:,:,-u.shape[2]:]+mm(u,P[key+'u'+name])
                           for v,u,name in zip(base,delta,'kv'))
                 if cache and not compact:
@@ -174,7 +178,8 @@ class BF16Runtime:
                     cache.global_kv[i]=rep
                 del base,delta
             if self.last_use[i]>i:path[i]=rep
-            if parent>=0 and self.last_use[parent]==i:del path[parent]
+            for j in {parent,self.vparents[i]}:
+                if j>=0 and self.last_use[j]==i:del path[j]
             a=attention(q,rot(rep[0]),rep[1],local)
             x=x+mm(a.transpose(1,2).reshape(b,t,c.width),P[key+'out'])
             f=norm(x,P[key+'ff_norm'])

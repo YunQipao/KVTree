@@ -35,26 +35,27 @@ def save(path,payload):
     torch.save(payload,temp)
     os.replace(temp,path)
 
-def load_trial(tag):
+def load_trial(tag, *, D=D, WEIGHTS=WEIGHTS, spec=spec, model=KVTreeLM):
     arm,seed=tag.split('_')
     path=WEIGHTS/(tag+'_final.pt')
     row=json.loads((D/'runs'/(tag+'.json')).read_text())
     assert sha(path)==row['digest']
     ck=torch.load(path,weights_only=True,map_location='cpu')
     assert ck['tag']==tag and ck['step']==STEPS and ck['targets']==TOTAL
-    m=KVTreeLM(spec(arm),int(seed))
+    m=model(spec(arm),int(seed))
     m.load_state_dict(ck['model'])
     return m.eval()
 
-def train(tag):
+def train(tag, *, D=D, WEIGHTS=WEIGHTS, WORK=WORK, spec=spec, model=KVTreeLM, graph_cls=TrialGraph):
     setup_trial()
+    for d in (D/'runs',D/'eval',WEIGHTS,WORK):d.mkdir(parents=True,exist_ok=True)
     lock=(WORK/(tag+'.lock')).open('w')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     dst=D/'runs'/(tag+'.json')
     final=WEIGHTS/(tag+'_final.pt')
     tmp=WORK/(tag+'.pt')
     if dst.exists():
-        load_trial(tag)
+        load_trial(tag,D=D,WEIGHTS=WEIGHTS,spec=spec,model=model)
         return
     arm,s=tag.split('_')
     seed=int(s)
@@ -63,7 +64,7 @@ def train(tag):
     x,y,key=train_data()
     assert key=='e2a95b281f7021de90d054250e557c718eeae1c52e6e58f57f677a553541df31'
     val=evaluation_data('val',mini=True)
-    m=KVTreeLM(c,seed)
+    m=model(c,seed)
     common,allp=hashlib.sha256(),hashlib.sha256()
     for k,p in m.named_parameters():
         raw=k.encode()+p.detach().numpy().tobytes()
@@ -84,7 +85,7 @@ def train(tag):
         opt.load_state_dict(state['opt'])
         del state
     else:rec=dict(meta=meta,history=[],checks=[])
-    graph=TrialGraph(m,x[0],y[0])
+    graph=graph_cls(m,x[0],y[0])
     rec['checks'].append(graph.check(x[1],y[1]))
     print(tag,'start',start,rec['checks'][-1],flush=True)
     if not start:rec['initial']=evaluate(m,val)['nll']
