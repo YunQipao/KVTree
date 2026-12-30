@@ -1,0 +1,11 @@
+arm,variant,cases,positions,mismatches,changed,max_abs,max_rel
+treek12v4,prealloc,9,596,0,0,0,0
+treek12v4,fused,9,596,0,0,0,0
+treek12v4,graph,11,761,0,0,0,0
+treek12v4,parallel,11,761,0,0,0,0
+treek12v4,hybrid,11,761,0,0,0,0
+gqa2,prealloc,9,596,0,0,0,0
+gqa2,fused,9,596,0,0,0,0
+gqa2,graph,11,761,0,0,0,0
+gqa2,parallel,11,761,0,0,0,0
+gqa2,hybrid,11,761,0,0,0,0
