@@ -1,5 +1,7 @@
 # Paired KV experiments
 
+**[Read the eight-seed results and limitations](results/README.md)**
+
 This directory contains a stand-alone implementation of the [study plan](PLAN.md). Run commands from this directory. The original study reused twelve existing evaluations and trained forty-four additional models. Reproduction from a clean checkout trains all fifty-six. Each model consumes 100 million prediction targets. The same data order is shared across methods and seeds.
 
 ## Environment

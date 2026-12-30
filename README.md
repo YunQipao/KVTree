@@ -8,4 +8,4 @@ Run the [precision audit and decode benchmarks](PUBLIC_BENCHMARKS.md) for GQA, C
 
 ## Phase 3 paired KV experiments
 
-See [Phase 3](phase3/README.md) for a reproducible eight-seed comparison of three residual chains, a balanced tree, two-head grouped-query attention, multi-query attention and a local-window cross-layer baseline. The [study plan](phase3/PLAN.md) describes the paired evaluation, uncertainty estimates and cache accounting.
+See [Phase 3](phase3/README.md) for a reproducible eight-seed comparison of three residual chains, a balanced tree, two-head grouped-query attention, multi-query attention and a local-window cross-layer baseline. The [study plan](phase3/PLAN.md) describes the paired evaluation, uncertainty estimates and cache accounting. See the [eight-seed results](phase3/results/README.md) for the measured trade-offs and limitations.
