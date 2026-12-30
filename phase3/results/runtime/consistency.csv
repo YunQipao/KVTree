@@ -1,0 +1,17 @@
+case,engine,comparison,n,failed,max_abs,max_rel,changed
+original,legacy,same,168,1,0.21875,0.005891526271343396,
+original,legacy,compact_full,168,112,0.5,0.010691907215026213,
+original,legacy,materialized_full,168,112,0.5,0.010691907215026213,
+batch,fixed,compact_full,21,0,0.0,0.0,0
+batch,fixed,materialized_full,21,0,0.0,0.0,0
+batch,fixed,same,21,0,0.0,0.0,0
+last_B4,fixed,compact_full,7,0,0.0,0.0,0
+long,fixed,compact_full,21,0,0.0,0.0,0
+long,fixed,materialized_full,21,0,0.0,0.0,0
+long,fixed,same,21,0,0.0,0.0,0
+original,fixed,compact_full,168,0,0.0,0.0,0
+original,fixed,materialized_full,168,0,0.0,0.0,0
+original,fixed,same,168,0,0.0,0.0,0
+validation,fixed,compact_full,49,0,0.0,0.0,0
+validation,fixed,materialized_full,49,0,0.0,0.0,0
+validation,fixed,same,49,0,0.0,0.0,0
