@@ -9,7 +9,7 @@ from .runtime_bf16 import _mm,_norm
 @triton.jit
 def _decode_block(Q,K,V,DK,DV,UK,UV,LK,LV,Cos,Sin,Pos,O,S,Y,
                   B,N:tl.constexpr,C,TILES,A:tl.constexpr,
-                  E:tl.constexpr,F:tl.constexpr,MODE:tl.constexpr,GROUP:tl.constexpr):
+                  E:tl.constexpr,F:tl.constexpr,MODE:tl.constexpr,GROUP:tl.constexpr,RV:tl.constexpr):
     # MODE 0 keeps the complete scan in one CTA. MODE 1 emits ordered scores
     # and one V tile per KV group. MODE 2 emits a local softmax state.
     h0=tl.program_id(1)*GROUP
@@ -34,13 +34,13 @@ def _decode_block(Q,K,V,DK,DV,UK,UV,LK,LV,Cos,Sin,Pos,O,S,Y,
         v=tl.load(V+ix,ok[:,None],0.)
         if A>=0:
             k=_add(k,DK,UK,j,ok,g,A,B,N,C,8)
-            v=_add(v,DV,UV,j,ok,g,A,B,N,C,4)
+            v=_add(v,DV,UV,j,ok,g,A,B,N,C,RV)
             if E>=0:
                 k=_add(k,DK,UK,j,ok,g,E,B,N,C,8)
-                v=_add(v,DV,UV,j,ok,g,E,B,N,C,4)
+                v=_add(v,DV,UV,j,ok,g,E,B,N,C,RV)
             if F>=0:
                 k=_add(k,DK,UK,j,ok,g,F,B,N,C,8)
-                v=_add(v,DV,UV,j,ok,g,F,B,N,C,4)
+                v=_add(v,DV,UV,j,ok,g,F,B,N,C,RV)
             il=(g*32+j[:,None]%32)*32+d[None,:]
             near=(pos-j)<32
             k=tl.where(near[:,None],tl.load(LK+il,(ok&near)[:,None],0.),k)
@@ -170,7 +170,7 @@ class DeepRuntime(PackedRuntime):
         if mode not in ('pool','solo','group','tiles','split','relay'):raise ValueError('mode')
         if 'l0_packed' not in model.weights:raise ValueError('pack weights before capture')
         GraphRuntime.__init__(self,model,batch,prompt,steps,'prealloc')
-        if self.tree and self.c.delta!=8:raise ValueError('requires K8/V4')
+        if self.tree and self.c.delta!=8:raise ValueError('requires K8 with V2 or V4')
         self.stream=torch.cuda.current_stream()
         self.variant='hybrid'
         self.mode=mode
@@ -196,7 +196,7 @@ class DeepRuntime(PackedRuntime):
             keys=self._buf(b,n,c,32)
             vals=self._buf(b,n,c,32)
             _read_tiles[(tiles,b*n)](k,v,*args,*ring,self.cos,self.sin,self.pos,keys,vals,
-                b,n,c,*edges,8,4,num_warps=2,num_stages=1,enable_fp_fusion=False)
+                b,n,c,*edges,8,self.rv,num_warps=2,num_stages=1,enable_fp_fusion=False)
             _ordered[(b*10,)](q,keys,vals,self.cos,self.sin,self.pos,result,n,c,local,
                 num_warps=2,num_stages=2,enable_fp_fusion=False)
             return result
@@ -211,7 +211,7 @@ class DeepRuntime(PackedRuntime):
         else:
             scores=values=result
         _decode_block[(tiles if mode else 1,b*10//group)](q,k,v,*args,*ring,
-            self.cos,self.sin,self.pos,result,scores,values,b,n,c,tiles,*edges,mode,group,
+            self.cos,self.sin,self.pos,result,scores,values,b,n,c,tiles,*edges,mode,group,self.rv,
             num_warps=2,num_stages=1,enable_fp_fusion=False)
         if mode==1:
             op=_finish_group if self.mode=='relay' else _finish_ordered
@@ -244,7 +244,7 @@ class DeepRuntime(PackedRuntime):
         w=self.p[a+'packed']
         bn=64
         _project[(triton.cdiv(b*t,16),triton.cdiv(w.shape[1],bn))](z,w,self.pos,q,*args,
-            b*t,t,self.cap,n,c.delta,w.shape[1],bool(path),bn,num_warps=2)
+            b*t,t,self.cap,n,c.delta,self.rv,w.shape[1],bool(path),bn,num_warps=2)
         del z
         args=(*self.delta,*self.up) if path else (k,)*4
         if t==1:
@@ -253,7 +253,7 @@ class DeepRuntime(PackedRuntime):
             keys=self._buf(b,n,t,32)
             vals=self._buf(b,n,t,32)
             _stage[(triton.cdiv(t,64),b*n)](k,v,*args,self.cos,self.sin,keys,vals,b,t,n,
-                    self.cap,*edges,c.delta,num_warps=2,enable_fp_fusion=False)
+                    self.cap,*edges,c.delta,self.rv,num_warps=2,enable_fp_fusion=False)
             def heads(h,r,rotate):
                 y=self._buf(b,r,t,32)
                 _head[(triton.cdiv(t,32),b*r)](h,self.cos,self.sin,y,t,r,rotate,

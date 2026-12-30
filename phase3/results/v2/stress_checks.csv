@@ -1,0 +1,3 @@
+mode,batch,length,trials,positions,mismatch
+prefix,1,8000,36,1188,0
+prefix,4,4096,36,4752,0

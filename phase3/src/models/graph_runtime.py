@@ -180,7 +180,7 @@ def _head(X,Cos,Sin,Y,T,N:tl.constexpr,ROT:tl.constexpr):
 
 @triton.jit
 def _stage(K,V,DK,DV,UK,UV,Cos,Sin,OutK,OutV,B,T,N:tl.constexpr,C,
-           A1:tl.constexpr,A2:tl.constexpr,A3:tl.constexpr,RK:tl.constexpr):
+           A1:tl.constexpr,A2:tl.constexpr,A3:tl.constexpr,RK:tl.constexpr,RV:tl.constexpr):
     # Reconstruct a single transient prefill layer, then share it among query tiles.
     g=tl.program_id(1)
     j=tl.program_id(0)*64+tl.arange(0,64)
@@ -191,13 +191,13 @@ def _stage(K,V,DK,DV,UK,UV,Cos,Sin,OutK,OutV,B,T,N:tl.constexpr,C,
     v=tl.load(V+ix,valid[:,None],0.)
     if A1>=0:
         k=_add(k,DK,UK,j,valid,g,A1,B,N,C,RK)
-        v=_add(v,DV,UV,j,valid,g,A1,B,N,C,4)
+        v=_add(v,DV,UV,j,valid,g,A1,B,N,C,RV)
     if A2>=0:
         k=_add(k,DK,UK,j,valid,g,A2,B,N,C,RK)
-        v=_add(v,DV,UV,j,valid,g,A2,B,N,C,4)
+        v=_add(v,DV,UV,j,valid,g,A2,B,N,C,RV)
     if A3>=0:
         k=_add(k,DK,UK,j,valid,g,A3,B,N,C,RK)
-        v=_add(v,DV,UV,j,valid,g,A3,B,N,C,4)
+        v=_add(v,DV,UV,j,valid,g,A3,B,N,C,RV)
     k=_rotate(k,Cos,Sin,j,valid,64)
     out=(g*T+j[:,None])*32+d[None,:]
     tl.store(OutK+out,k,valid[:,None])
@@ -220,8 +220,9 @@ class GraphRuntime:
         self.cos,self.sin=helper.cos,helper.sin
         self.p,self.c=model.weights,c
         self.tree=c.method=='tree'
-        if self.tree and (c.window!=32 or c.delta not in (8,12) or getattr(c,'value_rank',0)!=4):
-            raise ValueError('expected tree 8/4 or 12/4 W32')
+        if self.tree and (c.window!=32 or c.delta not in (8,12) or getattr(c,'value_rank',0) not in (2,4)):
+            raise ValueError('expected tree K8 or K12, V2 or V4, W32')
+        self.rv=c.value_rank if self.tree else 4
         self.paths=[]
         for i,parent in enumerate(c.parents):
             self.paths.append(() if parent<0 else self.paths[parent]+(i-1,))
@@ -232,7 +233,7 @@ class GraphRuntime:
         def bank(num,n,r):
             return self.p['emb'].new_empty((num,batch,c.kv_heads,n,r))
         self.global_kv=[bank(1 if self.tree else 8,self.cap,32) for _ in range(2)]
-        self.delta=[bank(7,self.cap,r) for r in (c.delta,4)] if self.tree else []
+        self.delta=[bank(7,self.cap,r) for r in (c.delta,self.rv)] if self.tree else []
         self.local=[bank(7,32,32) for _ in range(2)] if self.tree else []
         self.kv_bytes=sum(t.numel()*t.element_size() for t in self.global_kv+self.delta+self.local)
         self.up=[torch.stack([self.p[f'l{i}_u{s}'] for i in range(1,8)]) for s in 'kv'] if self.tree else []
@@ -251,7 +252,7 @@ class GraphRuntime:
             key=q.new_empty((b,n,t,32))
             val=torch.empty_like(key)
             _stage[(triton.cdiv(t,64),b*n)](k,v,*args[:4],self.cos,self.sin,key,val,b,t,n,
-                self.cap,*(path+(-1,)*(3-len(path))),self.c.delta,num_warps=2,enable_fp_fusion=False)
+                self.cap,*(path+(-1,)*(3-len(path))),self.c.delta,self.rv,num_warps=2,enable_fp_fusion=False)
             loc=(heads(local[0],n,True),heads(local[1],n,False)) if path else None
             return attention(heads(q,10,True),key,val,loc).transpose(1,2).reshape(b,t,320)
         out=torch.empty_like(q)
@@ -260,13 +261,13 @@ class GraphRuntime:
             keys=torch.empty_like(k)
             values=torch.empty_like(v)
             _read_tiles[(triton.cdiv(self.cap,64),b*n)](k,v,*args,self.cos,self.sin,self.pos,
-                keys,values,b,n,self.cap,*(path+(-1,)*(3-len(path))),self.c.delta,4,
+                keys,values,b,n,self.cap,*(path+(-1,)*(3-len(path))),self.c.delta,self.rv,
                 num_warps=2,num_stages=1,enable_fp_fusion=False)
             _read_reduce[(b*10,)](q,keys,values,self.cos,self.sin,self.pos,out,n,self.cap,bool(path),
                                    num_warps=2,num_stages=2,enable_fp_fusion=False)
             return out
         _fused[(triton.cdiv(t,16),b*10)](q,k,v,*args,self.cos,self.sin,self.pos,out,
-            b,t,self.c.kv_heads,self.cap,t==1,*(path+(-1,)*(3-len(path))),self.c.delta,4,num_warps=2,num_stages=1,enable_fp_fusion=False)
+            b,t,self.c.kv_heads,self.cap,t==1,*(path+(-1,)*(3-len(path))),self.c.delta,self.rv,num_warps=2,num_stages=1,enable_fp_fusion=False)
         return out
 
     def _plain(self,q,k,v,local,path):

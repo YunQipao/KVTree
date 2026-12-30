@@ -1,5 +1,7 @@
 # Paired KV experiments
 
+[20M K8/V2, K12/V2, independent V trees and prompt reuse](V2.md) · [Results](results/v2/README.md)
+
 [Grouped decode, block reductions and graph memory](DEEP.md) · [Tree K8/V4 vs GQA-2 results](results/deep/README.md)
 
 [Packed projections, compact graphs and Tree K8/V4](FAST.md) · [Three-seed system comparison](results/fast/README.md)

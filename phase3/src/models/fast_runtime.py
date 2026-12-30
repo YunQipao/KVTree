@@ -1,6 +1,6 @@
 """Packed projections, ordered attention and an explicit shared BF16 arena.
 
-For the 320-wide Tree 8/4 and 12/4, and the matched two-head GQA.
+For the 320-wide Tree K8 or K12 with V2 or V4, and the matched two-head GQA.
 Slots are serial and must stay on the constructing stream.
 """
 import torch
@@ -14,7 +14,7 @@ def pack_model(model):
     c=model.config
     if model.training or c.heads!=10 or c.dim!=32 or c.layers!=8 or c.ff!=1024:
         raise ValueError('expected matched eval model')
-    if not ((c.method=='tree' and c.kv_heads==5 and c.delta in (8,12) and c.value_rank==4 and c.window==32) or
+    if not ((c.method=='tree' and c.kv_heads==5 and c.delta in (8,12) and c.value_rank in (2,4) and c.window==32) or
             (c.method=='gqa' and c.kv_heads==2 and c.window==0)):
         raise ValueError('unsupported KV configuration')
     params={k:v.detach().to(device='cpu',dtype=torch.bfloat16) for k,v in model.weights.items()}
@@ -30,7 +30,7 @@ def pack_model(model):
     return out.eval()
 
 @triton.jit
-def _project(X,W,Pos,Q,K,V,LK,LV,DK,DV,M,T,C,N:tl.constexpr,R:tl.constexpr,
+def _project(X,W,Pos,Q,K,V,LK,LV,DK,DV,M,T,C,N:tl.constexpr,R:tl.constexpr,RV:tl.constexpr,
              OUT:tl.constexpr,CHILD:tl.constexpr,BN:tl.constexpr):
     # One dense multiplication. Scatter its BF16 results directly to the right banks.
     i=tl.program_id(0)*16+tl.arange(0,16)
@@ -64,8 +64,8 @@ def _project(X,W,Pos,Q,K,V,LK,LV,DK,DV,M,T,C,N:tl.constexpr,R:tl.constexpr,
             ix=(b*N*C+pos)[:,None]
             tl.store(DK+(ix+(r//R*C)[None,:])*R+(r%R)[None,:],y,
                      good&(r[None,:]>=0)&(r[None,:]<N*R))
-            tl.store(DV+(ix+(u//4*C)[None,:])*4+(u%4)[None,:],y,
-                     good&(u[None,:]>=0)&(u[None,:]<N*4))
+            tl.store(DV+(ix+(u//RV*C)[None,:])*RV+(u%RV)[None,:],y,
+                     good&(u[None,:]>=0)&(u[None,:]<N*RV))
         else:
             ix=(b*N*C+pos)[:,None]
             tl.store(K+(ix+(a//32*C)[None,:])*32+(a%32)[None,:],y,good&(a[None,:]<N*32))
@@ -234,14 +234,14 @@ class PackedRuntime(GraphRuntime):
         w=self.p[a+'packed']
         bn=64
         _project[(triton.cdiv(b*t,16),triton.cdiv(w.shape[1],bn))](z,w,self.pos,q,*args,
-            b*t,t,self.cap,n,c.delta,w.shape[1],bool(path),bn,num_warps=2)
+            b*t,t,self.cap,n,c.delta,self.rv,w.shape[1],bool(path),bn,num_warps=2)
         del z
         args=(*self.delta,*self.up) if path else (k,)*4
         if t==1:
             keys=self._buf(b,n,self.cap,32)
             vals=self._buf(b,n,self.cap,32)
             _read_tiles[(triton.cdiv(self.cap,64),b*n)](k,v,*args,*(ring if path else (k,v)),
-                self.cos,self.sin,self.pos,keys,vals,b,n,self.cap,*edges,c.delta,4,
+                self.cos,self.sin,self.pos,keys,vals,b,n,self.cap,*edges,c.delta,self.rv,
                 num_warps=2,num_stages=1,enable_fp_fusion=False)
             result=self._buf(b,1,320)
             op=_read_reduce if self.mode=='packed' else _ordered
@@ -251,7 +251,7 @@ class PackedRuntime(GraphRuntime):
             keys=self._buf(b,n,t,32)
             vals=self._buf(b,n,t,32)
             _stage[(triton.cdiv(t,64),b*n)](k,v,*args,self.cos,self.sin,keys,vals,b,t,n,
-                    self.cap,*edges,c.delta,num_warps=2,enable_fp_fusion=False)
+                    self.cap,*edges,c.delta,self.rv,num_warps=2,enable_fp_fusion=False)
             def heads(h,r,rotate):
                 y=self._buf(b,r,t,32)
                 _head[(triton.cdiv(t,32),b*r)](h,self.cos,self.sin,y,t,r,rotate,

@@ -1,0 +1,8 @@
+arm,mode,positions,mismatch,repeated,greedy,changed
+GQA2,compact,1188,0,0,384,0
+GQA2,relay,2178,0,0,384,0
+T82,compact,1188,0,0,384,0
+T82,prefix,1188,0,0,384,0
+T82,relay,2178,0,0,384,0
+T84,compact,1188,0,0,384,0
+T84,relay,2178,0,0,384,0
