@@ -171,6 +171,23 @@ def _merge_parts(S,Y,Pos,O,TILES,P:tl.constexpr):
     out=tl.sum(acc*scale[:,None],0)/tl.sum(den*scale,0)
     tl.store(O+h*32+d,out)
 
+@triton.jit
+def _residual_mm(X,W,Y,M, K:tl.constexpr,N:tl.constexpr,G:tl.constexpr,
+        S0:tl.constexpr,S1:tl.constexpr,BK:tl.constexpr,BN:tl.constexpr):
+    # X [batch*groups,M,K], W [groups,K,N] possibly transposed
+    b=tl.program_id(2)
+    i=tl.program_id(0)*16+tl.arange(0,16)
+    j=tl.program_id(1)*BN+tl.arange(0,BN)
+    acc=tl.full((16,BN),0.,tl.float32)
+    for t in range(tl.cdiv(K,BK)):
+        l=t*BK+tl.arange(0,BK)
+        x=tl.load(X+(b*M+i[:,None])*K+l[None,:],(i[:,None]<M)&(l[None,:]<K),0.)
+        w=tl.load(W+b%G*K*N+l[:,None]*S0+j[None,:]*S1,(l[:,None]<K)&(j[None,:]<N),0.)
+        acc=tl.dot(x,w,acc)
+    dst=Y+(b*M+i[:,None])*N+j[None,:]
+    ok=(i[:,None]<M)&(j[None,:]<N)
+    tl.store(dst,tl.load(dst,ok,0.)+acc.to(tl.bfloat16),ok)
+
 class DeepRuntime(PackedRuntime):
     """One serial graph slot. Returned logits are borrowed until the next call."""
     def __init__(self,model,batch,prompt,steps,mode='tiles'):
@@ -289,6 +306,9 @@ class DeepRuntime(PackedRuntime):
         # The output projection must never alias its input. In relay child
         # layers the result lives in the old local projection region.
         self.cursor=0 if t>1 and self.mode=='relay' and path else b*t*320
+        if getattr(self,'residual_fusion',False):
+            _residual_mm[(triton.cdiv(b*t,16),5,1)](result,self.p[a+'out'],x,b*t,320,320,1,320,1,32,64,num_warps=2)
+            return x
         out=self._buf(b,t,320)
         _mm[(triton.cdiv(b*t,16),5,1)](result,self.p[a+'out'],out,b*t,320,320,1,320,1,32,64,num_warps=2)
         return x.add_(out)
@@ -310,6 +330,9 @@ class DeepRuntime(PackedRuntime):
             _mm[(rows,16,1)](temp,self.p[a+'gate'],gate,m,320,1024,1,1024,1,32,64,num_warps=2)
             torch.nn.functional.silu(gate,inplace=True)
             _mm_mul[(rows,16)](temp,self.p[a+'expand'],gate,m,num_warps=2)
+            if getattr(self,'residual_fusion',False):
+                _residual_mm[(rows,5,1)](gate,self.p[a+'down'],x,m,1024,320,1,320,1,32,64,num_warps=2)
+                continue
             _mm[(rows,5,1)](gate,self.p[a+'down'],temp,m,1024,320,1,320,1,32,64,num_warps=2)
             x.add_(temp)
         self.pos.add_(t)

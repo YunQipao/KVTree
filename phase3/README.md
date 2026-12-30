@@ -1,5 +1,7 @@
 # Paired KV experiments
 
+[StarV at 100M and GPU kernel analysis](STAR100.md) · [Results](results/star100/README.md)
+
 [Eight-seed V ablations and Triton](V8.md) · [Results](results/v8/README.md)
 
 [Eight seeds and independent V trees at 20M targets](VSPLIT.md) · [Results](results/vsplit/README.md)

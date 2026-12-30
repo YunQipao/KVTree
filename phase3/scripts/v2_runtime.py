@@ -24,7 +24,7 @@ def modes(arm,b,n):
     return ['relay','compact']+(['prefix'] if arm=='T82' else [])
 
 @torch.inference_mode()
-def check(arm,seed,quick=False,*,D=D,model=model,modes=modes,pack_model=pack_model):
+def check(arm,seed,quick=False,*,D=D,model=model,modes=modes,pack_model=pack_model,slot=slot):
     dest=D/'checks'
     dest.mkdir(exist_ok=True)
     path=dest/f'{arm}_{seed}.json'
@@ -78,7 +78,7 @@ def check(arm,seed,quick=False,*,D=D,model=model,modes=modes,pack_model=pack_mod
     if not quick:dump(path,rows)
 
 @torch.inference_mode()
-def measure(*,D=D,model=model,modes=modes,pack_model=pack_model,NAMES=NAMES):
+def measure(*,D=D,model=model,modes=modes,pack_model=pack_model,NAMES=NAMES,slot=slot,variants=('relay','compact','prefix')):
     dest=D/'times'
     dest.mkdir(exist_ok=True)
     # Let any co-located training job exit before timing. The bench harness also
@@ -95,7 +95,7 @@ def measure(*,D=D,model=model,modes=modes,pack_model=pack_model,NAMES=NAMES):
         weights={a:model(a,seed).bfloat16() for a in NAMES}
         for b,n in DIMS:
             arms=list(NAMES[i:]+NAMES[:i])
-            todo=[(a,m) for m in ['relay','compact','prefix'] for a in arms if m in modes(a,b,n)]
+            todo=[(a,m) for m in variants for a in arms if m in modes(a,b,n)]
             if i==1:todo.reverse()
             for a,m in todo:
                 path=dest/f'{a}_{seed}_{m}_{b}_{n}.json'
