@@ -1,0 +1,15 @@
+arm,mode,prefill_requests,decode_requests,prefill_bytes,decode_bytes,events,activity_us
+treek8v4,compact,35,35,43355648,135680,101,921.465
+treek8v4,pool,0,0,0,0,102,923.120125
+treek8v4,tiles,0,0,0,0,102,925.653625
+treek8v4,split,0,0,0,0,102,609.44425
+treek8v4,solo,0,0,0,0,94,2261.743
+treek8v4,group,0,0,0,0,94,2263.12025
+gqa2,compact,35,35,43355648,135680,101,866.578125
+gqa2,pool,0,0,0,0,102,861.17775
+gqa2,tiles,0,0,0,0,102,913.03725
+gqa2,split,0,0,0,0,102,561.684875
+gqa2,solo,0,0,0,0,94,1413.7455
+gqa2,group,0,0,0,0,94,1428.31725
+treek8v4,relay,0,0,0,0,102,746.821375
+gqa2,relay,0,0,0,0,102,874.251

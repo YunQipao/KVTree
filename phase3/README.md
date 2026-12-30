@@ -1,5 +1,7 @@
 # Paired KV experiments
 
+[Grouped decode, block reductions and graph memory](DEEP.md) · [Tree K8/V4 vs GQA-2 results](results/deep/README.md)
+
 [Packed projections, compact graphs and Tree K8/V4](FAST.md) · [Three-seed system comparison](results/fast/README.md)
 
 [Preallocated KV, fused attention and graph replay](GRAPH.md) · [Matched GQA-2 system results](results/graph/README.md)
