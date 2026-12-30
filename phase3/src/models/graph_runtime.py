@@ -180,17 +180,20 @@ def _head(X,Cos,Sin,Y,T,N:tl.constexpr,ROT:tl.constexpr):
 
 @triton.jit
 def _vpath(v,DV,UV,j,valid,g,B,N:tl.constexpr,C,
-           O1:tl.constexpr,R1:tl.constexpr,O2:tl.constexpr,R2:tl.constexpr):
+           O1:tl.constexpr,R1:tl.constexpr,O2:tl.constexpr,R2:tl.constexpr,O3:tl.constexpr,R3:tl.constexpr):
     # Offsets count rank channels before the edge. The banks carry no padding.
     v=_add(v,DV+O1*B*N*C,UV+O1*N*32,j,valid,g,0,B,N,C,R1)
     if R2>0:
         v=_add(v,DV+O2*B*N*C,UV+O2*N*32,j,valid,g,0,B,N,C,R2)
+    if R3>0:
+        v=_add(v,DV+O3*B*N*C,UV+O3*N*32,j,valid,g,0,B,N,C,R3)
     return v
 
 @triton.jit
 def _stage(K,V,DK,DV,UK,UV,Cos,Sin,OutK,OutV,B,T,N:tl.constexpr,C,
            A1:tl.constexpr,A2:tl.constexpr,A3:tl.constexpr,RK:tl.constexpr,RV:tl.constexpr,
-           O1:tl.constexpr=0,R1:tl.constexpr=0,O2:tl.constexpr=0,R2:tl.constexpr=0):
+           O1:tl.constexpr=0,R1:tl.constexpr=0,O2:tl.constexpr=0,R2:tl.constexpr=0,
+                  O3:tl.constexpr=0,R3:tl.constexpr=0):
     # Reconstruct a single transient prefill layer, then share it among query tiles.
     g=tl.program_id(1)
     j=tl.program_id(0)*64+tl.arange(0,64)
@@ -200,7 +203,7 @@ def _stage(K,V,DK,DV,UK,UV,Cos,Sin,OutK,OutV,B,T,N:tl.constexpr,C,
     k=tl.load(K+ix,valid[:,None],0.)
     v=tl.load(V+ix,valid[:,None],0.)
     if R1>0:
-        v=_vpath(v,DV,UV,j,valid,g,B,N,C,O1,R1,O2,R2)
+        v=_vpath(v,DV,UV,j,valid,g,B,N,C,O1,R1,O2,R2,O3,R3)
     if A1>=0:
         k=_add(k,DK,UK,j,valid,g,A1,B,N,C,RK)
         if R1==0:
@@ -227,9 +230,10 @@ class GraphRuntime:
         c=model.config
         if split and (variant!='prealloc' or c.method!='custom' or c.delta!=8 or
                       c.kr!=(0,)+(8,)*7 or c.parents!=(-1,0,0,1,1,2,2,3) or
-                      c.vp!=(-1,0,0,0,0,2,2,3) or c.vr!=(0,2,2,1,3,3,2,1) or
+                      (c.vp,c.vr) not in (((-1,0,0,0,0,2,2,3),(0,2,2,1,3,3,2,1)),
+                                (c.parents,(0,2,2,1,3,3,2,1)),((-1,)+(0,)*7,(0,)+(2,)*7)) or
                       c.kv_heads!=5 or c.window!=32):
-            raise ValueError('requires joint relay configuration')
+            raise ValueError('requires supported V relay configuration')
         if (not split and c.method not in ('tree','gqa')) or c.layers!=8 or c.heads!=10 or c.width!=320:
             raise ValueError('expected a matched tree or GQA checkpoint')
         if min(batch,prompt,steps)<1 or prompt+steps>8192:raise ValueError('shape')
@@ -261,15 +265,19 @@ class GraphRuntime:
             self.up=[torch.stack([self.p[f'l{i}_uk'] for i in range(1,8)]),
                      torch.cat([self.p[f'l{i}_uv'].flatten() for i in range(1,8)])]
             self.vbanks=[]
-            self.vpaths=[(0,0,0,0)]
+            self.vpaths=[(0,)*6]
             stride=batch*c.kv_heads*self.cap
             for i in range(1,8):
                 r=c.vr[i]
                 start=sum(c.vr[:i])
                 self.vbanks.append(self.delta[1].view(-1).narrow(0,start*stride,r*stride))
-                parent=c.vp[i]
-                edge=(start,r)
-                self.vpaths.append((sum(c.vr[:parent]),c.vr[parent],*edge) if parent else (*edge,0,0))
+                j=i
+                offsets=()
+                while j:
+                    offsets=(sum(c.vr[:j]),c.vr[j])+offsets
+                    j=c.vp[j]
+                assert len(offsets)<=6
+                self.vpaths.append(offsets+(0,)*(6-len(offsets)))
         else:
             self.up=[torch.stack([self.p[f'l{i}_u{s}'] for i in range(1,8)]) for s in 'kv'] if self.tree else []
         if variant in ('graph','parallel','hybrid'):self._capture()

@@ -1,5 +1,7 @@
 # Paired KV experiments
 
+[Eight-seed V ablations and Triton](V8.md) · [Results](results/v8/README.md)
+
 [Eight seeds and independent V trees at 20M targets](VSPLIT.md) · [Results](results/vsplit/README.md)
 
 [20M K8/V2, K12/V2, independent V trees and prompt reuse](V2.md) · [Results](results/v2/README.md)

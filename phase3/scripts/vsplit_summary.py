@@ -14,8 +14,8 @@ TREE=(-1,0,0,1,1,2,2,3)
 SHALLOW=(-1,0,0,0,0,2,2,3)
 def read(p):
     return json.loads(p.read_text())
-def write(name,rows):
-    with (D/(name+'.csv')).open('w',newline='') as f:
+def write(name,rows,dest=D):
+    with (dest/(name+'.csv')).open('w',newline='') as f:
         w=csv.DictWriter(f,fieldnames=list(rows[0]),lineterminator='\n')
         w.writeheader()
         w.writerows(rows)
@@ -48,13 +48,17 @@ def contrast(dx,n):
                 seed_low=pct(d-margin),seed_high=pct(d+margin),doc_low=dl,doc_high=dh,
                 within_1pct=int(max(pct(d+margin),dh)<=1))
 
-def main():
+def main(extended=False):
+    dest=D.with_name('v8') if extended else D
+    dest.mkdir(parents=True,exist_ok=True)
+    candidates=('StarV','Joint','RankV')
+    arms8=EXTRA+candidates
     gold=read(OLD/'eval/T82_6202.json')
     records={}
     rows=[]
     checks=[]
     for s in FIRST+NEW:
-        for a in EXTRA+(SPLIT if s in FIRST else ()):
+        for a in (arms8 if extended else EXTRA+(SPLIT if s in FIRST else ())):
             tag=f'{a}_{s}'
             reused=s in FIRST and a in EXTRA
             root=OLD if reused else D
@@ -91,19 +95,21 @@ def main():
                 assert q['tokens']==sum(q['targets'])==num and len(q['ids'])==len(q['loss_sums'])
                 assert abs(sum(q['loss_sums'])/num-q['nll'])<1e-10
             records[a,s]=m,rec,run['history']
-            rows.append(dict(arm=a,seed=s,reused=int(reused),val=rec['val']['nll'],test=rec['test']['nll'],
+            rows.append(dict(arm=a,seed=s,reused=int((s in FIRST or a in EXTRA) if extended else reused),val=rec['val']['nll'],test=rec['test']['nll'],
                              ppl=math.exp(rec['test']['nll']),seconds=sum(t['seconds'] for t in run['history'])))
             weights='work/v2_weights' if reused else 'work/vsplit_weights'
             checks.append(run['digest']+'  '+weights+'/'+tag+'_final.pt')
         assert len({m['common'] for (a,i),(m,_,_) in records.items() if i==s})==1
         assert len({m['init'] for (a,i),(m,_,_) in records.items() if i==s and a not in ('T84','RankV','Joint')})==1
-        if s in FIRST:assert records['Joint',s][0]['init']==records['RankV',s][0]['init']
-    assert len(rows)==36 and sum(r['reused'] for r in rows)==9
-    write('seeds',rows)
-    (D/'retained.sha256').write_text('\n'.join(checks)+'\n')
+        if extended or s in FIRST:assert records['Joint',s][0]['init']==records['RankV',s][0]['init']
+    assert (len(rows),sum(r['reused'] for r in rows))==((48,33) if extended else (36,9))
+    write('seeds',rows,dest)
+    (dest/'retained.sha256').write_text('\n'.join(checks)+'\n')
     n=np.array(gold['test']['targets'])
     quality,contrasts,curve=[],[],[]
-    for group,seeds,arms in [('P0-1',FIRST+NEW,EXTRA),('added',NEW,EXTRA),('prior',FIRST,EXTRA),('P0-2',FIRST,('T82',)+SPLIT)]:
+    groups=[('P0-1',FIRST+NEW,EXTRA),('added',NEW,EXTRA),('prior',FIRST,EXTRA),('P0-2',FIRST,('T82',)+SPLIT)]
+    if extended:groups=[('all',FIRST+NEW,arms8),('added',NEW,arms8),('prior',FIRST,arms8)]
+    for group,seeds,arms in groups:
         test={}
         for a in arms:
             m=records[a,seeds[0]][0]
@@ -118,10 +124,18 @@ def main():
                     y=mean(records[a,s][2][j]['mini'] for s in seeds)
                     curve.append(dict(group=group,arm=a,step=t['step'],targets=t['tokens'],mini_ppl=math.exp(y)))
         pairs=[('T82','T84'),('T82','C82'),('T84','C82')] if group!='P0-2' else [(a,'T82') for a in SPLIT]+[('Joint',b) for b in SPLIT[1:]]
+        if extended:
+            pairs=[('T82','T84'),('T82','C82')]+[(a,b) for a in candidates for b in EXTRA]+[('Joint','StarV'),('Joint','RankV'),('StarV','RankV')]
         for a,b in pairs:
             contrasts.append(dict(group=group,arm=a,ref=b,**contrast(test[a]-test[b],n),
                 cache_pct=100*(records[a,seeds[0]][0]['cache']/records[b,seeds[0]][0]['cache']-1),
                 path_pct=100*(design(a)[3]/design(b)[3]-1)))
+    if extended:
+        write('quality',quality,dest)
+        write('pairs',contrasts,dest)
+        write('learning',curve,dest)
+        print("Validated 48 endpoints")
+        return
     interaction=contrast(test['Joint']-test['Shallow']-test['RankV']+test['T82'],n)
     write('interaction',[interaction])
     write('quality',quality)

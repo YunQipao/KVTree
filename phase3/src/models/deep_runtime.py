@@ -10,7 +10,8 @@ from .runtime_bf16 import _mm,_norm
 def _decode_block(Q,K,V,DK,DV,UK,UV,LK,LV,Cos,Sin,Pos,O,S,Y,
                   B,N:tl.constexpr,C,TILES,A:tl.constexpr,
                   E:tl.constexpr,F:tl.constexpr,MODE:tl.constexpr,GROUP:tl.constexpr,RV:tl.constexpr,
-                  O1:tl.constexpr=0,R1:tl.constexpr=0,O2:tl.constexpr=0,R2:tl.constexpr=0):
+                  O1:tl.constexpr=0,R1:tl.constexpr=0,O2:tl.constexpr=0,R2:tl.constexpr=0,
+                  O3:tl.constexpr=0,R3:tl.constexpr=0):
     # MODE 0 keeps the complete scan in one CTA. MODE 1 emits ordered scores
     # and one V tile per KV group. MODE 2 emits a local softmax state.
     h0=tl.program_id(1)*GROUP
@@ -36,7 +37,7 @@ def _decode_block(Q,K,V,DK,DV,UK,UV,LK,LV,Cos,Sin,Pos,O,S,Y,
         if A>=0:
             k=_add(k,DK,UK,j,ok,g,A,B,N,C,8)
             if R1>0:
-                v=_vpath(v,DV,UV,j,ok,g,B,N,C,O1,R1,O2,R2)
+                v=_vpath(v,DV,UV,j,ok,g,B,N,C,O1,R1,O2,R2,O3,R3)
             else:
                 v=_add(v,DV,UV,j,ok,g,A,B,N,C,RV)
             if E>=0:
@@ -196,7 +197,7 @@ class DeepRuntime(PackedRuntime):
         self._capture()
 
     def _decode(self,q,k,v,args,ring,edges,b,n):
-        vpath=self.vpaths[max(edges)+1] if self.split else (0,0,0,0)
+        vpath=self.vpaths[max(edges)+1] if self.split else (0,)*6
         c=self.cap
         tiles=triton.cdiv(c,64)
         result=self._buf(b,1,320)
@@ -237,7 +238,7 @@ class DeepRuntime(PackedRuntime):
         c,n=self.c,self.c.kv_heads
         a=f'l{i}_'
         path=self.paths[i]
-        vpath=self.vpaths[i] if self.split else (0,0,0,0)
+        vpath=self.vpaths[i] if self.split else (0,)*6
         vr=c.vr[i] if self.split and path else self.rv
         edges=path+(-1,)*(3-len(path))
         self.cursor=(640 if path and t>1 else 320)*b*t

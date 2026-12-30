@@ -17,8 +17,9 @@ def pack_model(model,*,split=False):
     if split:
         if (c.method!='custom' or c.kv_heads!=5 or c.window!=32 or c.delta!=8 or
             c.parents!=(-1,0,0,1,1,2,2,3) or c.kr!=(0,)+(8,)*7 or
-            c.vp!=(-1,0,0,0,0,2,2,3) or c.vr!=(0,2,2,1,3,3,2,1)):
-            raise ValueError('expected the fixed joint experiment')
+            (c.vp,c.vr) not in (((-1,0,0,0,0,2,2,3),(0,2,2,1,3,3,2,1)),
+                                (c.parents,(0,2,2,1,3,3,2,1)),((-1,)+(0,)*7,(0,)+(2,)*7))):
+            raise ValueError('expected the supported V tree')
     elif not ((c.method=='tree' and c.kv_heads==5 and c.delta in (8,12) and c.value_rank in (2,4) and c.window==32) or
             (c.method=='gqa' and c.kv_heads==2 and c.window==0)):
         raise ValueError('unsupported KV configuration')
