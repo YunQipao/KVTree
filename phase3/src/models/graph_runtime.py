@@ -193,7 +193,7 @@ def _vpath(v,DV,UV,j,valid,g,B,N:tl.constexpr,C,
 def _stage(K,V,DK,DV,UK,UV,Cos,Sin,OutK,OutV,B,T,N:tl.constexpr,C,
            A1:tl.constexpr,A2:tl.constexpr,A3:tl.constexpr,RK:tl.constexpr,RV:tl.constexpr,
            O1:tl.constexpr=0,R1:tl.constexpr=0,O2:tl.constexpr=0,R2:tl.constexpr=0,
-                  O3:tl.constexpr=0,R3:tl.constexpr=0):
+                  O3:tl.constexpr=0,R3:tl.constexpr=0,DEPTH:tl.constexpr=3):
     # Reconstruct a single transient prefill layer, then share it among query tiles.
     g=tl.program_id(1)
     j=tl.program_id(0)*64+tl.arange(0,64)
@@ -216,6 +216,9 @@ def _stage(K,V,DK,DV,UK,UV,Cos,Sin,OutK,OutV,B,T,N:tl.constexpr,C,
         k=_add(k,DK,UK,j,valid,g,A3,B,N,C,RK)
         if R1==0:
             v=_add(v,DV,UV,j,valid,g,A3,B,N,C,RV)
+    for edge in tl.static_range(3,DEPTH):
+        k=_add(k,DK,UK,j,valid,g,edge,B,N,C,RK)
+        v=_add(v,DV,UV,j,valid,g,edge,B,N,C,RV)
     k=_rotate(k,Cos,Sin,j,valid,64)
     out=(g*T+j[:,None])*32+d[None,:]
     tl.store(OutK+out,k,valid[:,None])
@@ -234,7 +237,8 @@ class GraphRuntime:
                                 (c.parents,(0,2,2,1,3,3,2,1)),((-1,)+(0,)*7,(0,)+(2,)*7)) or
                       c.kv_heads!=5 or c.window!=32):
             raise ValueError('requires supported V relay configuration')
-        if (not split and c.method not in ('tree','gqa')) or c.layers!=8 or c.heads!=10 or c.width!=320:
+        chain=c.method=='residual' and getattr(self,'chain_enabled',False) and variant=='prealloc'
+        if (not split and not chain and c.method not in ('tree','gqa')) or c.layers!=8 or c.heads!=10 or c.width!=320:
             raise ValueError('expected a matched tree or GQA checkpoint')
         if min(batch,prompt,steps)<1 or prompt+steps>8192:raise ValueError('shape')
         self.b,self.t,self.cap=batch,prompt,prompt+steps
@@ -243,7 +247,7 @@ class GraphRuntime:
         helper=BF16Runtime(model,self.cap)
         self.cos,self.sin=helper.cos,helper.sin
         self.p,self.c=model.weights,c
-        self.tree=split or c.method=='tree'
+        self.tree=split or chain or c.method=='tree'
         if self.tree and not split and (c.window!=32 or c.delta not in (8,12) or getattr(c,'value_rank',0) not in (2,4)):
             raise ValueError('expected tree K8 or K12, V2 or V4, W32')
         self.rv=2 if split else c.value_rank if self.tree else 4

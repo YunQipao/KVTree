@@ -11,11 +11,13 @@ WEIGHTS=Path('work/star100_weights')
 WORK=Path('work/star100_logs')
 ARMS=('StarV','Joint','T82','C82')
 RUNS=[f'{a}_{6202+i}' for i in range(3) for a in ARMS[i:]+ARMS[:i]]
+EXT_ARMS=('StarV','T82','C82')
+EXTRA=[f'{a}_{6205+i}' for i in range(5) for a in EXT_ARMS[i%3:]+EXT_ARMS[:i%3]]
 def lr(i):
     if i<=100:return .001*i/100
     return .0001+.00045*(1+math.cos(math.pi*(i-100)/(STEPS-100)))
 def types(tag):
-    assert tag in RUNS
+    assert tag in RUNS+EXTRA
     return (AdaptiveLM,SplitGraph) if tag.split('_')[0] in ARMS[:2] else (KVTreeLM,TrialGraph)
 
 def load_trial(tag):
@@ -104,7 +106,7 @@ def train(tag):
     print('DONE',tag,flush=True)
 
 
-def evaluate_all():
+def evaluate_all(RUNS=RUNS):
     setup()
     for tag in RUNS:
         assert (WEIGHTS/(tag+'_final.pt')).exists() and (D/'runs'/(tag+'.json')).exists()
@@ -122,11 +124,12 @@ def evaluate_all():
         torch.cuda.empty_cache()
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('task',choices=RUNS+['all','eval'])
+    parser.add_argument('task',choices=RUNS+EXTRA+['all','eval','extend','eval-extra'])
     task=parser.parse_args().task
-    if task=='eval':evaluate_all()
+    if task=='eval-extra':evaluate_all(EXTRA)
+    elif task=='eval':evaluate_all()
     else:
-        for tag in RUNS if task=='all' else [task]:
+        for tag in EXTRA if task=='extend' else RUNS if task=='all' else [task]:
             train(tag)
             gc.collect()
             torch.cuda.empty_cache()

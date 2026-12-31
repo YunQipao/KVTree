@@ -11,7 +11,7 @@ def _decode_block(Q,K,V,DK,DV,UK,UV,LK,LV,Cos,Sin,Pos,O,S,Y,
                   B,N:tl.constexpr,C,TILES,A:tl.constexpr,
                   E:tl.constexpr,F:tl.constexpr,MODE:tl.constexpr,GROUP:tl.constexpr,RV:tl.constexpr,
                   O1:tl.constexpr=0,R1:tl.constexpr=0,O2:tl.constexpr=0,R2:tl.constexpr=0,
-                  O3:tl.constexpr=0,R3:tl.constexpr=0):
+                  O3:tl.constexpr=0,R3:tl.constexpr=0,DEPTH:tl.constexpr=3):
     # MODE 0 keeps the complete scan in one CTA. MODE 1 emits ordered scores
     # and one V tile per KV group. MODE 2 emits a local softmax state.
     h0=tl.program_id(1)*GROUP
@@ -48,6 +48,9 @@ def _decode_block(Q,K,V,DK,DV,UK,UV,LK,LV,Cos,Sin,Pos,O,S,Y,
                 k=_add(k,DK,UK,j,ok,g,F,B,N,C,8)
                 if R1==0:
                     v=_add(v,DV,UV,j,ok,g,F,B,N,C,RV)
+            for edge in tl.static_range(3,DEPTH):
+                k=_add(k,DK,UK,j,ok,g,edge,B,N,C,8)
+                v=_add(v,DV,UV,j,ok,g,edge,B,N,C,RV)
             il=(g*32+j[:,None]%32)*32+d[None,:]
             near=(pos-j)<32
             k=tl.where(near[:,None],tl.load(LK+il,(ok&near)[:,None],0.),k)
@@ -193,6 +196,9 @@ class DeepRuntime(PackedRuntime):
     def __init__(self,model,batch,prompt,steps,mode='tiles'):
         if mode not in ('pool','solo','group','tiles','split','relay'):raise ValueError('mode')
         if 'l0_packed' not in model.weights:raise ValueError('pack weights before capture')
+        self.chain_enabled=model.config.method=='residual'
+        if self.chain_enabled and (mode!='relay' or tuple(model.config.parents)!=tuple(range(-1,7))):
+            raise ValueError('Chain requires ordered relay')
         self.split=model.config.method=='custom'
         if self.split and mode!='relay':raise ValueError('independent V requires relay')
         GraphRuntime.__init__(self,model,batch,prompt,steps,'prealloc',split=self.split)
@@ -238,7 +244,7 @@ class DeepRuntime(PackedRuntime):
         else:
             scores=values=result
         _decode_block[(tiles if mode else 1,b*10//group)](q,k,v,*args,*ring,
-            self.cos,self.sin,self.pos,result,scores,values,b,n,c,tiles,*edges,mode,group,self.rv,*vpath,
+            self.cos,self.sin,self.pos,result,scores,values,b,n,c,tiles,*edges[:3],mode,group,self.rv,*vpath,len(edges),
             num_warps=2,num_stages=1,enable_fp_fusion=False)
         if mode==1:
             op=_finish_group if self.mode=='relay' else _finish_ordered
@@ -282,7 +288,7 @@ class DeepRuntime(PackedRuntime):
             keys=self._buf(b,n,t,32)
             vals=self._buf(b,n,t,32)
             _stage[(triton.cdiv(t,64),b*n)](k,v,*args,self.cos,self.sin,keys,vals,b,t,n,
-                    self.cap,*edges,c.delta,self.rv,*vpath,num_warps=2,enable_fp_fusion=False)
+                    self.cap,*edges[:3],c.delta,self.rv,*vpath,len(edges),num_warps=2,enable_fp_fusion=False)
             def heads(h,r,rotate):
                 y=self._buf(b,r,t,32)
                 _head[(triton.cdiv(t,32),b*r)](h,self.cos,self.sin,y,t,r,rotate,

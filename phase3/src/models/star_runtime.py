@@ -100,6 +100,6 @@ class StarRuntime(DeepRuntime):
         values=self._buf(b,n,tiles,64,32)
         _star_tile[(tiles,b*n)](q,k,v,*args,*ring,self.cos,self.sin,self.pos,scores,values,
             self.prefix[last],b,self.cap,tiles,self.limit,*edges,last,
-            num_warps=2,num_stages=1,enable_fp_fusion=False)
+            num_warps=getattr(self,'tile_warps',2),num_stages=1,enable_fp_fusion=False)
         _finish_group[(b*n,)](scores,values,self.pos,out,tiles,n,True,num_warps=2,enable_fp_fusion=False)
         return out

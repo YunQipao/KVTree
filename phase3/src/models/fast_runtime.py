@@ -21,7 +21,8 @@ def pack_model(model,*,split=False):
                                 (c.parents,(0,2,2,1,3,3,2,1)),((-1,)+(0,)*7,(0,)+(2,)*7))):
             raise ValueError('expected the supported V tree')
     elif not ((c.method=='tree' and c.kv_heads==5 and c.delta in (8,12) and c.value_rank in (2,4) and c.window==32) or
-            (c.method=='gqa' and c.kv_heads==2 and c.window==0)):
+            (c.method=='residual' and c.kv_heads==5 and c.delta==8 and c.value_rank==2 and c.window==32) or
+            (c.method=='gqa' and c.kv_heads in (1,2,5) and c.window==0)):
         raise ValueError('unsupported KV configuration')
     params={k:v.detach().to(device='cpu',dtype=torch.bfloat16) for k,v in model.weights.items()}
     original=sum(t.numel() for t in params.values())
