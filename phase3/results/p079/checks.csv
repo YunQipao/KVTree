@@ -1,0 +1,11 @@
+arm,mode,positions,mismatch,repeated,greedy,changed
+StarV,relay,2178,0,0,384,0
+StarV,fused,2178,0,0,384,0
+StarV,keys,2178,0,0,384,0
+StarV,narrow,2178,0,0,384,0
+StarV,tail,2178,0,0,384,0
+T82,relay,2178,0,0,384,0
+C82,relay,2178,0,0,384,0
+GQA5,relay,2178,0,0,384,0
+MQA,relay,2178,0,0,384,0
+CLA,relay,2178,0,0,384,0

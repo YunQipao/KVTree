@@ -4,7 +4,7 @@ from scripts.star100_runtime import train, bench, pack, Keys, DeepRuntime
 from src.models.native_tree import NativeTreeLM, TreeConfig
 import sys, torch, json
 
-ARMS=('GQA5','GQA2','MQA','C82','T82','StarV')
+ARMS=('GQA5','CLA','MQA','C82','T82','StarV')
 D=train.D.with_name('p079')
 GQA5=train.WEIGHTS.parent/'history_plus_weights'
 INDEX=train.D.parent/'history_plus/evaluation'
@@ -12,6 +12,9 @@ INDEX=train.D.parent/'history_plus/evaluation'
 class NarrowTile(Keys):
     # Only the StarV producer changes. Keep the two-warp ordered reducer.
     tile_warps=1
+
+class Tail(Keys):
+    cover_tail=True
 
 def model(a,s):
     if a=='GQA5':
@@ -27,10 +30,10 @@ def model(a,s):
         m.load_state_dict(ck['model'])
         return m.eval()
     if a=='MQA':return bench.load(f'mqa_{s}').cpu()
-    return prev.prior(a,s) if a=='GQA2' else train.load_trial(f'{a}_{s}')
+    return bench.load(f'cla2_{s}').cpu() if a=='CLA' else train.load_trial(f'{a}_{s}')
 
 def modes(a,b,n):
-    return ('relay','keys','narrow') if a=='StarV' else ('relay',)
+    return ('relay','fused','keys','narrow','tail') if a=='StarV' else ('relay',)
 
 def slot(p,b,n,steps,mode):
     if mode=='relay':
@@ -38,7 +41,8 @@ def slot(p,b,n,steps,mode):
         assert not getattr(run,'residual_fusion',False) and not hasattr(run,'prefix')
         return run
     if p.config.method!='custom':raise ValueError('StarV only')
-    return {'keys':Keys,'narrow':NarrowTile}[mode](p,b,n,steps)
+    if mode=='fused':return prev.Fused(p,b,n,steps,'relay')
+    return {'keys':Keys,'narrow':NarrowTile,'tail':Tail}[mode](p,b,n,steps)
 
 def main(action):
     train.setup()

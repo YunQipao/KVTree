@@ -35,7 +35,7 @@ def _star_fill(K,DK,UK,Co,Si,Out,B,C,L:tl.constexpr):
 @triton.jit
 def _star_tile(Q,K,V,DK,DV,UK,UV,LK,LV,Co,Si,Pos,S,Y,Prefix,
                B,C,TILES,L:tl.constexpr,A:tl.constexpr,E:tl.constexpr,F:tl.constexpr,
-               LAST:tl.constexpr):
+               LAST:tl.constexpr,FULL:tl.constexpr=False):
     a=tl.program_id(0)
     g=tl.program_id(1)
     i=tl.arange(0,16)
@@ -47,20 +47,36 @@ def _star_tile(Q,K,V,DK,DV,UK,UV,LK,LV,Co,Si,Pos,S,Y,Prefix,
     q=tl.load(Q+h[:,None]*32+d[None,:],i[:,None]<2,0.)
     q=_rotate(q,Co,Si,pos+i*0,i<2,16)
     ix=(g*C+j[:,None])*32+d[None,:]
-    v=tl.load(V+ix,ok[:,None],0.)
-    v=_add(v,DV,UV,j,ok,g,LAST,B,5,C,2)
-    if a*64<L:
-        k=tl.load(Prefix+(g*L+j[:,None])*32+d[None,:])
-    else:
-        k=tl.load(K+ix,ok[:,None],0.)
-        k=_add(k,DK,UK,j,ok,g,A,B,5,C,8)
-        if E>=0:k=_add(k,DK,UK,j,ok,g,E,B,5,C,8)
-        if F>=0:k=_add(k,DK,UK,j,ok,g,F,B,5,C,8)
+    if FULL:
+        # At most 32 new positions. Every generated key is still local.
         il=(g*32+j[:,None]%32)*32+d[None,:]
-        near=(pos-j)<32
-        k=tl.where(near[:,None],tl.load(LK+il,(ok&near)[:,None],0.),k)
-        v=tl.where(near[:,None],tl.load(LV+il,(ok&near)[:,None],0.),v)
-        k=_rotate(k,Co,Si,j,ok,64)
+        if a*64<L:
+            k=tl.load(Prefix+(g*L+j[:,None])*32+d[None,:])
+            v=tl.load(V+ix)
+            v=_add(v,DV,UV,j,ok,g,LAST,B,5,C,2)
+            if a*64==L-64:
+                near=(pos-j)<32
+                raw=tl.load(LK+il,near[:,None],0.)
+                k=tl.where(near[:,None],_rotate(raw,Co,Si,j,ok,64),k)
+                v=tl.where(near[:,None],tl.load(LV+il,near[:,None],0.),v)
+        else:
+            k=_rotate(tl.load(LK+il,ok[:,None],0.),Co,Si,j,ok,64)
+            v=tl.load(LV+il,ok[:,None],0.)
+    else:
+        v=tl.load(V+ix,ok[:,None],0.)
+        v=_add(v,DV,UV,j,ok,g,LAST,B,5,C,2)
+        if a*64<L:
+            k=tl.load(Prefix+(g*L+j[:,None])*32+d[None,:])
+        else:
+            k=tl.load(K+ix,ok[:,None],0.)
+            k=_add(k,DK,UK,j,ok,g,A,B,5,C,8)
+            if E>=0:k=_add(k,DK,UK,j,ok,g,E,B,5,C,8)
+            if F>=0:k=_add(k,DK,UK,j,ok,g,F,B,5,C,8)
+            il=(g*32+j[:,None]%32)*32+d[None,:]
+            near=(pos-j)<32
+            k=tl.where(near[:,None],tl.load(LK+il,(ok&near)[:,None],0.),k)
+            v=tl.where(near[:,None],tl.load(LV+il,(ok&near)[:,None],0.),v)
+            k=_rotate(k,Co,Si,j,ok,64)
     score=tl.where(ok[None,:],tl.dot(q,tl.trans(k))*.1767766952966369,-float('inf'))
     tl.store(S+h[:,None]*(TILES*64)+j[None,:],score,i[:,None]<2)
     tl.store(Y+(g*(TILES*64)+j[:,None])*32+d[None,:],v)
@@ -78,6 +94,9 @@ class StarRuntime(DeepRuntime):
         width=self.b*7*5*32
         limit=min(self.t-31,(self.arena.numel()-active)//width)
         self.limit=max(0,limit//64)*64
+        self.full=(getattr(self,'cover_tail',False) and self.cap-self.t<=32
+                   and self.t%64==0 and self.t*width<=self.arena.numel()-active)
+        if self.full:self.limit=self.t
         self.slot_bytes=2*self.limit*width
         if self.limit:
             self.prefix=self.arena[active:active+self.limit*width].view(7,self.b,5,self.limit,32)
@@ -99,7 +118,7 @@ class StarRuntime(DeepRuntime):
         scores=self._buf(b,10,tiles,128).view(torch.float32)
         values=self._buf(b,n,tiles,64,32)
         _star_tile[(tiles,b*n)](q,k,v,*args,*ring,self.cos,self.sin,self.pos,scores,values,
-            self.prefix[last],b,self.cap,tiles,self.limit,*edges,last,
+            self.prefix[last],b,self.cap,tiles,self.limit,*edges,last,self.full,
             num_warps=getattr(self,'tile_warps',2),num_stages=1,enable_fp_fusion=False)
         _finish_group[(b*n,)](scores,values,self.pos,out,tiles,n,True,num_warps=2,enable_fp_fusion=False)
         return out

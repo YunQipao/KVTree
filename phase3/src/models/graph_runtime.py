@@ -238,7 +238,8 @@ class GraphRuntime:
                       c.kv_heads!=5 or c.window!=32):
             raise ValueError('requires supported V relay configuration')
         chain=c.method=='residual' and getattr(self,'chain_enabled',False) and variant=='prealloc'
-        if (not split and not chain and c.method not in ('tree','gqa')) or c.layers!=8 or c.heads!=10 or c.width!=320:
+        self.cla=c.method=='cla' and getattr(self,'allow_cla',False) and variant=='prealloc'
+        if (not split and not chain and not self.cla and c.method not in ('tree','gqa')) or c.layers!=8 or c.heads!=10 or c.width!=320:
             raise ValueError('expected a matched tree or GQA checkpoint')
         if min(batch,prompt,steps)<1 or prompt+steps>8192:raise ValueError('shape')
         self.b,self.t,self.cap=batch,prompt,prompt+steps
@@ -260,9 +261,9 @@ class GraphRuntime:
         self.length=0
         def bank(num,n,r):
             return self.p['emb'].new_empty((num,batch,c.kv_heads,n,r))
-        self.global_kv=[bank(1 if self.tree else 8,self.cap,32) for _ in range(2)]
+        self.global_kv=[bank(1 if self.tree else 4 if self.cla else 8,self.cap,32) for _ in range(2)]
         self.delta=[bank(7,self.cap,r) for r in (c.delta,self.rv)] if self.tree else []
-        self.local=[bank(7,32,32) for _ in range(2)] if self.tree else []
+        self.local=[bank(4 if self.cla else 7,32,32) for _ in range(2)] if self.tree or self.cla else []
         self.kv_bytes=sum(t.numel()*t.element_size() for t in self.global_kv+self.delta+self.local)
         if split:
             # The V bank has seven times two rank channels across the whole tree.

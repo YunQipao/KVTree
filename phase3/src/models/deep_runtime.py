@@ -51,6 +51,7 @@ def _decode_block(Q,K,V,DK,DV,UK,UV,LK,LV,Cos,Sin,Pos,O,S,Y,
             for edge in tl.static_range(3,DEPTH):
                 k=_add(k,DK,UK,j,ok,g,edge,B,N,C,8)
                 v=_add(v,DV,UV,j,ok,g,edge,B,N,C,RV)
+        if A>=0 or A==-2:
             il=(g*32+j[:,None]%32)*32+d[None,:]
             near=(pos-j)<32
             k=tl.where(near[:,None],tl.load(LK+il,(ok&near)[:,None],0.),k)
@@ -196,6 +197,7 @@ class DeepRuntime(PackedRuntime):
     def __init__(self,model,batch,prompt,steps,mode='tiles'):
         if mode not in ('pool','solo','group','tiles','split','relay'):raise ValueError('mode')
         if 'l0_packed' not in model.weights:raise ValueError('pack weights before capture')
+        self.allow_cla=mode=='relay'
         self.chain_enabled=model.config.method=='residual'
         if self.chain_enabled and (mode!='relay' or tuple(model.config.parents)!=tuple(range(-1,7))):
             raise ValueError('Chain requires ordered relay')
@@ -224,7 +226,7 @@ class DeepRuntime(PackedRuntime):
         c=self.cap
         tiles=triton.cdiv(c,64)
         result=self._buf(b,1,320)
-        local=edges[0]>=0
+        local=edges[0]!=-1
         if self.mode=='pool':
             keys=self._buf(b,n,c,32)
             vals=self._buf(b,n,c,32)
@@ -263,17 +265,17 @@ class DeepRuntime(PackedRuntime):
         path=self.paths[i]
         vpath=self.vpaths[i] if self.split else (0,)*6
         vr=c.vr[i] if self.split and path else self.rv
-        edges=path+(-1,)*(3-len(path))
+        edges=(-2,-1,-1) if self.cla and path else path+(-1,)*(3-len(path))
         self.cursor=(640 if path and t>1 else 320)*b*t
         z=self._buf(b,t,320)
         _norm[(b*t,)](x,self.p[a+'norm'],z,320)
         self.cursor=0
         q=self._buf(b,t,320)
-        k,v=(s[0 if self.tree else i] for s in self.global_kv)
+        k,v=(s[0 if self.tree else i//2 if self.cla else i] for s in self.global_kv)
         if path:
-            ring=tuple(h[i-1] for h in self.local)
+            ring=tuple(h[i//2 if self.cla else i-1] for h in self.local)
             pair=tuple(self._buf(b,t,n*32) for _ in range(2)) if t>1 else ring
-            args=(*pair,*ring,self.delta[0][i-1],self.vbanks[i-1] if self.split else self.delta[1][i-1])
+            args=(*pair,*ring,k,v) if self.cla else (*pair,*ring,self.delta[0][i-1],self.vbanks[i-1] if self.split else self.delta[1][i-1])
         else:
             args=(k,v,k,v,k,v)
         w=self.p[a+'packed']
@@ -281,7 +283,7 @@ class DeepRuntime(PackedRuntime):
         _project[(triton.cdiv(b*t,16),triton.cdiv(w.shape[1],bn))](z,w,self.pos,q,*args,
             b*t,t,self.cap,n,c.delta,vr,w.shape[1],bool(path),bn,num_warps=2)
         del z
-        args=(*self.delta,*self.up) if path else (k,)*4
+        args=(*self.delta,*self.up) if path and not self.cla else (k,)*4
         if t==1:
             result=self._decode(q,k,v,args,ring if path else (k,v),edges,b,n)
         else:

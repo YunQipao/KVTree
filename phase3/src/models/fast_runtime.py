@@ -22,13 +22,14 @@ def pack_model(model,*,split=False):
             raise ValueError('expected the supported V tree')
     elif not ((c.method=='tree' and c.kv_heads==5 and c.delta in (8,12) and c.value_rank in (2,4) and c.window==32) or
             (c.method=='residual' and c.kv_heads==5 and c.delta==8 and c.value_rank==2 and c.window==32) or
+            (c.method=='cla' and c.kv_heads==5 and c.window==32) or
             (c.method=='gqa' and c.kv_heads in (1,2,5) and c.window==0)):
         raise ValueError('unsupported KV configuration')
     params={k:v.detach().to(device='cpu',dtype=torch.bfloat16) for k,v in model.weights.items()}
     original=sum(t.numel() for t in params.values())
     for i,parent in enumerate(c.parents):
         a=f'l{i}_'
-        fields=['q','key','value']+(['dk','dv'] if parent>=0 else [])
+        fields=['q','key','value']+(['dk','dv'] if parent>=0 and c.method!='cla' else [])
         params[a+'packed']=torch.cat([params.pop(a+k) for k in fields],dim=1)
     assert sum(t.numel() for t in params.values())==original
     out=torch.nn.Module()
@@ -66,13 +67,14 @@ def _project(X,W,Pos,Q,K,V,LK,LV,DK,DV,M,T,C,N:tl.constexpr,R:tl.constexpr,RV:tl
             if T>1:
                 tl.store(K+i[:,None]*N*32+a[None,:],y,good&(a[None,:]<N*32))
                 tl.store(V+i[:,None]*N*32+z[None,:],y,good&(z[None,:]>=0)&(z[None,:]<N*32))
-            r=z-N*32
-            u=r-N*R
-            ix=(b*N*C+pos)[:,None]
-            tl.store(DK+(ix+(r//R*C)[None,:])*R+(r%R)[None,:],y,
-                     good&(r[None,:]>=0)&(r[None,:]<N*R))
-            tl.store(DV+(ix+(u//RV*C)[None,:])*RV+(u%RV)[None,:],y,
-                     good&(u[None,:]>=0)&(u[None,:]<N*RV))
+            if OUT>320+2*N*32:
+                r=z-N*32
+                u=r-N*R
+                ix=(b*N*C+pos)[:,None]
+                tl.store(DK+(ix+(r//R*C)[None,:])*R+(r%R)[None,:],y,
+                         good&(r[None,:]>=0)&(r[None,:]<N*R))
+                tl.store(DV+(ix+(u//RV*C)[None,:])*RV+(u%RV)[None,:],y,
+                         good&(u[None,:]>=0)&(u[None,:]<N*RV))
         else:
             ix=(b*N*C+pos)[:,None]
             tl.store(K+(ix+(a//32*C)[None,:])*32+(a%32)[None,:],y,good&(a[None,:]<N*32))
